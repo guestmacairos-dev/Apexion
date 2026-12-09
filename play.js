@@ -493,7 +493,7 @@
     const [h, a] = S.score, myW = S.score[S.mine] > S.score[1 - S.mine], dr = h === a;
     centre(`<div class="pt-title">${h} – ${a}</div><div class="pt-meta">Full-time · ${U.esc(S.T[0].n)} v ${U.esc(S.T[1].n)} · ${myW ? "You won it!" : dr ? "A draw." : "Beaten this time."}</div>
       <div class="row" style="gap:14px;align-items:flex-start;flex-wrap:wrap;justify-content:center"><div class="pt-res" style="min-width:260px">${S.goals.map(g => `<div class="${(g.side === "h" ? 0 : 1) === S.mine ? "me" : ""}"><b>${g.ml || g.m}'</b><i style="background:${S.T[g.side === "h" ? 0 : 1].kit[0]}"></i><span>${U.esc(g.n)}</span><em>${U.esc(abbr(S.T[g.side === "h" ? 0 : 1].n))}</em></div>`).join("") || `<div><span>No goals</span></div>`}</div>${factsTable()}</div>
-      <button class="pt-go" data-a="pm:done">Save the result</button>`);
+      <button class="pt-go" data-a="pm:done">${U.esc(S.opts.doneLabel || "Save the result")}</button>`);
   }
   function factsTable() {
     const st = S.stats, tot = st.pos[0] + st.pos[1] || 1, pc = t => st.pas[t] ? Math.round(st.pasOk[t] / st.pas[t] * 100) + "%" : "–";
@@ -978,7 +978,7 @@
         <canvas class="pm-radar" id="pmRadar"></canvas>
         <div class="pm-banner" id="pmBanner"></div>
         <div class="pt-center" id="pmCenter"></div>
-        <div class="pt-bar"><button data-a="pm:view">C · Camera</button><button data-a="pm:pause">P · Pause</button><button data-a="pm:quit">Leave · sim the rest</button></div>
+        <div class="pt-bar"><button data-a="pm:view">C · Camera</button><button data-a="pm:pause">P · Pause</button><button data-a="pm:quit">${U.esc(opts.leaveLabel || "Leave · sim the rest")}</button></div>
       </div>`, "game");
     md.dataset.lock = "1";
     const xi = t => S.teams[t].slice().sort((p, q) => (p.gk ? -1 : q.gk ? 1 : 0) || p.num - q.num).map(p => `<div><b>${p.num}</b><span>${U.esc(p.n)}</span><em>${p.pos}</em></div>`).join("");

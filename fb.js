@@ -1037,5 +1037,14 @@
     meta(st) { return { name: st.name, sub: `Football · ${st.clubs[st.club].n} · ${st.season}/${String(st.season + 1).slice(2)} · ${dayLabel(st, st.day)}` }; },
     _report(el) { const fn = el && el.dataset.id; const st = S(); const f = allFixtures(st).find(x => x.id === fn); if (f && f.rep) { const b = document.createElement("button"); b.dataset.a = "fb:report"; b.dataset.id = fn; document.body.appendChild(b); b.click(); b.remove(); } }
   };
-  GP._fb = { newWorld, advance, table, quickPlay, endSeason, myNext, allFixtures, newMatch, matchMinute, finishMatch, simDay, lastDay };
+  // Kick-off mode: any club's best eleven straight from the data (no career needed, nothing is changed)
+  function kickTeam(cid, form) {
+    const c0 = D.clubs[cid]; if (!c0) return null;
+    const st = { players: D.players, clubs: { [cid]: Object.assign({}, c0, { tac: { f: FORMS[form] ? form : FORMS[c0.f] ? c0.f : "4-3-3", m: "b" } }) }, club: null };
+    if (!form && !FORMS[c0.f]) st.clubs[cid].tac.f = bestFormation(st, cid);
+    const f = st.clubs[cid].tac.f, xi = autoXI(st, cid, f), slots = FORMS[f], s = strength(st, cid, xi, f, "b");
+    const players = xi.map((id, i) => { const p = D.players[id]; if (!p) return null; const [pos, px, py] = slots[i]; return { id, n: p.n, pos, px, py, o: Math.round(eff(p, pos)), nat: p.nat, a: p.a }; }).filter(Boolean);
+    return { id: cid, n: c0.n, lg: c0.lg, col: c0.col, rep: c0.rep, f, att: Math.round(s.att), mid: Math.round(s.mid), def: Math.round(s.def), ovr: Math.round(s.all), players };
+  }
+  GP._fb = { kickTeam, FORMS: Object.keys(FORMS), newWorld, advance, table, quickPlay, endSeason, myNext, allFixtures, newMatch, matchMinute, finishMatch, simDay, lastDay };
 })();

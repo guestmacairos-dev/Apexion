@@ -2,8 +2,13 @@
 // the version you last played (kept in your settings, so it works in the Mac app and on the website).
 // To add a version: put it at the top of the list and bump GP.VERSION (and VERSION in bugs.js).
 (() => {
-  GP.VERSION = "38";
+  GP.VERSION = "39";
   const CHANGES = [
+    { v: "39", items: [
+      "New: Kick-off. Football's free play mode, right on the main menu. Pick any two clubs from 18 leagues, choose who you control, the formation, kits, match length, difficulty and floodlights, and play straight away.",
+      "Kick-off keeps your record, and after the whistle you can rematch, swap sides or pick new teams. It never touches your career saves.",
+      "Sign-in, online saves and leaderboards are back on the website.",
+    ] },
     { v: "38", items: [
       "Football's biggest update: a new Player cam follows right behind your player, looking up the pitch. Press C to switch between Player, Broadcast and End-to-end cams.",
       "Real players on the website too: proper running, kicking and diving players instead of blocky figures.",

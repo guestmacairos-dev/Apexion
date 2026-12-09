@@ -221,7 +221,8 @@ const GP = (() => {
           ${mi("gp:new", "f1", "car", "Formula 1", "Driver career · Team principal · Fantasy grid, any team 1950–2026", "#e10600", last ? "" : "big", "1")}
           ${mi("fr:open", "", "flag", "Free roam", "41 circuits, every era of car · hot lap · quick race · split-screen", "#f8fafc", "", "2")}
           ${mi("gp:new", "fb", "ball", "Football", "Manage any club in 18 leagues", "#10b981", "", "3")}
-          ${(() => { const P = GP.Profile && GP.Profile.get(), st = GP.Profile && GP.Profile.stats(); return P ? mi("pf:open", "", "user", P.name ? `${U.esc(P.name)} <span style="opacity:.5;font-weight:600">#${P.num}</span>` : "Your profile", P.name ? `${GP.Profile.flag(P.nat)} ${U.esc(P.title)} · ${st.wins} wins · ${Object.keys(st.badges).length} trophies` : "Name, helmet, livery, stats, trophies and your rival", "#a78bfa", "", "4") : ""; })()}
+          ${mi("ko:open", "", "ball", "Kick-off", "Pick any two clubs from 18 leagues and play a match now", "#22c55e", "", "4")}
+          ${(() => { const P = GP.Profile && GP.Profile.get(), st = GP.Profile && GP.Profile.stats(); return P ? mi("pf:open", "", "user", P.name ? `${U.esc(P.name)} <span style="opacity:.5;font-weight:600">#${P.num}</span>` : "Your profile", P.name ? `${GP.Profile.flag(P.nat)} ${U.esc(P.title)} · ${st.wins} wins · ${Object.keys(st.badges).length} trophies` : "Name, helmet, livery, stats, trophies and your rival", "#a78bfa", "", "5") : ""; })()}
         </div>
         ${saves.length > (last ? 1 : 0) ? `<div class="conts"><h4>Your saves</h4>${saves.slice(last ? 1 : 0, 5).map(s2 => `<div class="sv2" style="--mc:${s2.kind === "f1" ? "#e10600" : "#10b981"}"><div class="ic2">${ic(s2.kind === "f1" ? "car" : "ball")}</div><div class="grow"><b>${U.esc(s2.name || "Save")}</b><div class="dim" style="font-size:12px">${U.esc(s2.sub || "")}</div></div>
           <button class="btn sm ghost" data-a="gp:del" data-id="${s2.id}">Delete</button><button class="btn sm pri" data-a="gp:load" data-id="${s2.id}" data-k="${s2.kind}">Play</button></div>`).join("")}${saves.length > 5 ? `<div class="dim" style="font-size:12px;margin-top:6px">+ ${saves.length - 5} more</div>` : ""}</div>` : ""}
@@ -249,7 +250,7 @@ const GP = (() => {
   on("gp:hset", homeSettings);
   on("wn:all", () => GP.whatsNew && GP.whatsNew(true));
   on("gp:snd", () => { settings.uiSound = settings.uiSound === false; saveSettings(); renderHome(); });
-  document.addEventListener("keydown", e => { if (!document.querySelector(".home2") || document.getElementById("modal")) return; const k = { Enter: '.mi.big[data-a="gp:load"]', Digit1: '[data-a="gp:new"][data-k="f1"]', Digit2: '[data-a="fr:open"]', Digit3: '[data-a="gp:new"][data-k="fb"]', Digit4: '[data-a="pf:open"]' }[e.code]; const el = k && document.querySelector(k); if (el) { e.preventDefault(); el.click(); } });
+  document.addEventListener("keydown", e => { if (!document.querySelector(".home2") || document.getElementById("modal")) return; const k = { Enter: '.mi.big[data-a="gp:load"]', Digit1: '[data-a="gp:new"][data-k="f1"]', Digit2: '[data-a="fr:open"]', Digit3: '[data-a="gp:new"][data-k="fb"]', Digit4: '[data-a="ko:open"]', Digit5: '[data-a="pf:open"]' }[e.code]; const el = k && document.querySelector(k); if (el) { e.preventDefault(); el.click(); } });
   on("gp:new", el => games[el.dataset.k].wizard());
   on("gp:load", el => Store.load(el.dataset.id, s => { if (!s) { toast("Couldn't open that save"); return; } games[el.dataset.k].migrate && games[el.dataset.k].migrate(s); start(el.dataset.k, s); }));
   on("gp:del", el => {
