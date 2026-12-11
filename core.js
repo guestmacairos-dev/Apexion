@@ -70,6 +70,43 @@ const GP = (() => {
   document.addEventListener("mousedown", e => { if (e.target.closest && e.target.closest(".btn,.nav button,.mi,.opt,.pk") && !document.getElementById("ptw")) uiSnd(900, .07, .03); }, true);
 
   // ---------- saving: files in ~/Library/Application Support/Formula Corsaro (Mac app) or browser storage (preview) ----------
+  // Saves are compressed (LZW, 15-bit codes kept as ordinary text characters) before they go into browser storage:
+  // a football career is ~2.7 MB of text raw and the browser only allows about 5 MB per site, so two careers
+  // used to fill it up and new progress quietly failed to save. Compressed, they're a fraction of that.
+  const LZ = {
+    pack(str) {
+      const b = new TextEncoder().encode(str); if (!b.length) return "\u0002";
+      const D = new Map(); let next = 256, w = b[0]; const out = [], parts = [];
+      const flush = () => { if (out.length) { parts.push(String.fromCharCode.apply(null, out)); out.length = 0; } };
+      for (let i = 1; i < b.length; i++) {
+        const c = b[i], k = w * 256 + c, v = D.get(k); if (v !== undefined) { w = v; continue; }
+        out.push(w + 32); if (out.length > 8192) flush();
+        if (next < 32768) D.set(k, next++); else { D.clear(); next = 256; }
+        w = c;
+      }
+      out.push(w + 32); flush(); return "\u0002" + parts.join("");
+    },
+    unpack(s) {
+      const n = s.length - 1; if (n <= 0) return "";
+      const pre = new Int32Array(32768), suf = new Uint8Array(32768), len = new Int32Array(32768);
+      for (let i = 0; i < 256; i++) { pre[i] = -1; suf[i] = i; len[i] = 1; }
+      let out = new Uint8Array(Math.max(1024, n * 4)), o = 0, next = 256, prev = -1;
+      const ensure = k => { if (o + k > out.length) { const nb = new Uint8Array(Math.max(out.length * 2, o + k)); nb.set(out); out = nb; } };
+      const emit = code => { const L = len[code]; ensure(L); let c = code; for (let i = o + L - 1; i >= o; i--) { out[i] = suf[c]; c = pre[c]; } o += L; return out[o - L]; };
+      for (let j = 0; j < n; j++) {
+        const code = s.charCodeAt(j + 1) - 32;
+        if (prev < 0) { emit(code); prev = code; continue; }
+        if (next === 32768) { next = 256; emit(code); prev = code; continue; }
+        let first;
+        if (code < next) first = emit(code);
+        else { const L = len[prev]; ensure(L + 1); let c = prev; for (let i = o + L - 1; i >= o; i--) { out[i] = suf[c]; c = pre[c]; } first = out[o]; out[o + L] = first; o += L + 1; } // the "KwKwK" case
+        pre[next] = prev; suf[next] = first; len[next] = len[prev] + 1; next++;
+        prev = code;
+      }
+      return new TextDecoder().decode(out.subarray(0, o));
+    },
+    read(raw) { return raw && raw.charCodeAt(0) === 2 ? LZ.unpack(raw) : raw; },
+  };
   const Store = {
     list() {
       if (bridge()) return (window.GP_SAVES || []).slice().sort((a, b) => b.updated - a.updated);
@@ -81,14 +118,15 @@ const GP = (() => {
       const idx = Store.list().filter(x => x.id !== state.id); idx.push(meta); Store._setIndex(idx);
       const json = JSON.stringify(state);
       if (bridge()) bridge().postMessage({ type: "save", id: state.id, meta: JSON.stringify(meta), json });
-      else try { localStorage.setItem("gp-save-" + state.id, json); } catch (e) { GP.toast("Couldn't save (browser storage full)"); }
+      else { const val = json.length > 20000 ? LZ.pack(json) : json; try { localStorage.setItem("gp-save-" + state.id, val); } catch (e) { GP.toast("Couldn't save: this browser's storage is full. Delete an old save (Your saves › See all) or sign in with Google."); } }
     },
     load(id, cb) {
       if (bridge()) { Store._cb = cb; bridge().postMessage({ type: "load", id }); return; }
-      try { cb(JSON.parse(localStorage.getItem("gp-save-" + id))); } catch (e) { cb(null); }
+      try { cb(JSON.parse(LZ.read(localStorage.getItem("gp-save-" + id)))); } catch (e) { cb(null); }
     },
     del(id) {
       Store._setIndex(Store.list().filter(x => x.id !== id));
+      if (!bridge()) try { const d = JSON.parse(localStorage.getItem("gp-deleted") || "[]"); d.push(id); localStorage.setItem("gp-deleted", JSON.stringify(d.slice(-200))); } catch (e) { }
       if (bridge()) bridge().postMessage({ type: "delete", id }); else try { localStorage.removeItem("gp-save-" + id); } catch (e) { }
     }
   };
@@ -224,11 +262,12 @@ const GP = (() => {
           ${mi("ko:open", "", "ball", "Kick-off", "Pick any two clubs from 18 leagues and play a match now", "#22c55e", "", "4")}
           ${(() => { const P = GP.Profile && GP.Profile.get(), st = GP.Profile && GP.Profile.stats(); return P ? mi("pf:open", "", "user", P.name ? `${U.esc(P.name)} <span style="opacity:.5;font-weight:600">#${P.num}</span>` : "Your profile", P.name ? `${GP.Profile.flag(P.nat)} ${U.esc(P.title)} · ${st.wins} wins · ${Object.keys(st.badges).length} trophies` : "Name, helmet, livery, stats, trophies and your rival", "#a78bfa", "", "5") : ""; })()}
         </div>
-        ${saves.length > (last ? 1 : 0) ? `<div class="conts"><h4>Your saves</h4>${saves.slice(last ? 1 : 0, 5).map(s2 => `<div class="sv2" style="--mc:${s2.kind === "f1" ? "#e10600" : "#10b981"}"><div class="ic2">${ic(s2.kind === "f1" ? "car" : "ball")}</div><div class="grow"><b>${U.esc(s2.name || "Save")}</b><div class="dim" style="font-size:12px">${U.esc(s2.sub || "")}</div></div>
+        ${GP.Announce ? GP.Announce.home() : ""}
+        ${saves.length ? `<div class="conts"><h4 style="display:flex;align-items:center;gap:8px">Your saves<button class="btn sm ghost" data-a="gp:saves" style="margin-left:auto">See all (${saves.length})</button></h4>${saves.slice(last ? 1 : 0, 5).map(s2 => `<div class="sv2" style="--mc:${s2.kind === "f1" ? "#e10600" : "#10b981"}"><div class="ic2">${ic(s2.kind === "f1" ? "car" : "ball")}</div><div class="grow"><b>${U.esc(s2.name || "Save")}</b><div class="dim" style="font-size:12px">${U.esc(s2.sub || "")}</div></div>
           <button class="btn sm ghost" data-a="gp:del" data-id="${s2.id}">Delete</button><button class="btn sm pri" data-a="gp:load" data-id="${s2.id}" data-k="${s2.kind}">Play</button></div>`).join("")}${saves.length > 5 ? `<div class="dim" style="font-size:12px;margin-top:6px">+ ${saves.length - 5} more</div>` : ""}</div>` : ""}
         <div class="foot">
           ${GP.cloud && GP.cloud.google ? `<div class="pill gsign">${GP.cloud.user ? `${ic("user")} <b style="font-size:12px">${U.esc(GP.cloud.user.name)}</b><button class="btn sm ghost" data-a="gp:gout">Sign out</button>` : GP.cloud.signIn ? `<button class="btn sm pri" data-a="gp:gin"><svg width="14" height="14" viewBox="0 0 48 48" style="vertical-align:-2px;margin-right:4px"><path fill="#FFC107" d="M43.6 20.5H42V20H24v8h11.3C33.7 32.7 29.2 36 24 36c-6.6 0-12-5.4-12-12s5.4-12 12-12c3.1 0 5.8 1.2 7.9 3.1l5.7-5.7C34 6.1 29.3 4 24 4 12.9 4 4 12.9 4 24s8.9 20 20 20 20-8.9 20-20c0-1.3-.1-2.4-.4-3.5z"/><path fill="#FF3D00" d="M6.3 14.7l6.6 4.8C14.7 15.1 19 12 24 12c3.1 0 5.8 1.2 7.9 3.1l5.7-5.7C34 6.1 29.3 4 24 4 16.3 4 9.7 8.3 6.3 14.7z"/><path fill="#4CAF50" d="M24 44c5.2 0 9.9-2 13.4-5.2l-6.2-5.2C29.2 35.1 26.7 36 24 36c-5.2 0-9.6-3.3-11.3-7.9l-6.5 5C9.5 39.6 16.2 44 24 44z"/><path fill="#1976D2" d="M43.6 20.5H42V20H24v8h11.3c-.8 2.2-2.2 4.2-4.1 5.6l6.2 5.2C37 39.2 44 34 44 24c0-1.3-.1-2.4-.4-3.5z"/></svg>Sign in with Google</button>` : ""}</div>` : ""}
-          <div class="pill">${GP.Online && GP.Online.n != null ? `<button class="btn sm ghost onl-pill" data-a="onl:open" title="Only you can see this">🟢 ${GP.Online.n} online</button>` : ""}<button class="btn sm ghost" data-a="gp:hset">${ic("gear")} Settings</button><button class="btn sm ghost" data-a="img:open">${ic("image")} Logos &amp; photos${GP.IMG ? ` · ${GP.IMG.count()}` : ""}</button>${GP.cloud && !GP.cloud.google ? `<span class="dim" style="font-size:11px;margin-left:6px">${U.esc(GP.cloud.status)}</span>` : ""}</div></div></div></div>
+          <div class="pill">${GP.Announce && GP.Announce.isOwner() ? `<button class="btn sm ghost" data-a="an:new" title="Only you can see this">📣 Announce</button>` : ""}${GP.Online && GP.Online.n != null ? `<button class="btn sm ghost onl-pill" data-a="onl:open" title="Only you can see this">🟢 ${GP.Online.n} online</button>` : ""}<button class="btn sm ghost" data-a="gp:hset">${ic("gear")} Settings</button><button class="btn sm ghost" data-a="img:open">${ic("image")} Logos &amp; photos${GP.IMG ? ` · ${GP.IMG.count()}` : ""}</button>${GP.cloud && !GP.cloud.google ? `<span class="dim" style="font-size:11px;margin-left:6px">${U.esc(GP.cloud.status)}</span>` : ""}</div></div></div></div>
       <div class="badge2"><b>${new Date().getFullYear()} season</b><em>GP${String(new Date().getFullYear()).slice(2)}</em></div></div>`;
     if (GP.Showroom) setTimeout(() => GP.Showroom.mount(document.getElementById("showC"), last), 30);
     if (GP.Stage) GP.Stage.mount(document.querySelector(".home2"));
@@ -253,17 +292,59 @@ const GP = (() => {
   document.addEventListener("keydown", e => { if (!document.querySelector(".home2") || document.getElementById("modal")) return; const k = { Enter: '.mi.big[data-a="gp:load"]', Digit1: '[data-a="gp:new"][data-k="f1"]', Digit2: '[data-a="fr:open"]', Digit3: '[data-a="gp:new"][data-k="fb"]', Digit4: '[data-a="ko:open"]', Digit5: '[data-a="pf:open"]' }[e.code]; const el = k && document.querySelector(k); if (el) { e.preventDefault(); el.click(); } });
   on("gp:new", el => games[el.dataset.k].wizard());
   on("gp:load", el => Store.load(el.dataset.id, s => { if (!s) { toast("Couldn't open that save"); return; } games[el.dataset.k].migrate && games[el.dataset.k].migrate(s); start(el.dataset.k, s); }));
+  const ago = t => { const s2 = (Date.now() - (t || 0)) / 1000; return !t || t < 10 ? "" : s2 < 90 ? "just now" : s2 < 3600 ? Math.round(s2 / 60) + " min ago" : s2 < 86400 ? Math.round(s2 / 3600) + " h ago" : Math.round(s2 / 86400) + " days ago"; };
+  function allSaves(filter) {
+    const list = Store.list().filter(s2 => !filter || s2.kind === filter);
+    modal(`<div class="hs-modal sv-all"><div class="row" style="align-items:center"><h2 style="margin:0">Your saves</h2><div class="grow"></div><button class="btn ghost" data-a="gp:close">Close</button></div>
+      <div class="row" style="gap:6px;margin:10px 0">${[["", "All"], ["f1", "Formula 1"], ["fb", "Football"]].map(([k, n]) => `<button class="btn sm ${(filter || "") === k ? "pri" : ""}" data-a="gp:saves" data-k="${k}">${n}</button>`).join("")}<span class="dim" style="margin-left:auto;font-size:12px">${list.length} save${list.length === 1 ? "" : "s"}</span></div>
+      <div class="svl">${list.length ? list.map(s2 => `<div class="sv2" style="--mc:${s2.kind === "f1" ? "#e10600" : "#10b981"}"><div class="ic2">${ic(s2.kind === "f1" ? "car" : "ball")}</div><div class="grow"><b>${U.esc(s2.name || "Save")}</b><div class="dim" style="font-size:12px">${U.esc(s2.sub || "")}${ago(s2.updated) ? " · " + ago(s2.updated) : ""}</div></div>
+        <button class="btn sm ghost" data-a="gp:del" data-id="${s2.id}" data-from="all">Delete</button><button class="btn sm pri" data-a="gp:load" data-id="${s2.id}" data-k="${s2.kind}">Continue</button></div>`).join("") : `<div class="dim" style="padding:20px 0;text-align:center">No saves here yet.</div>`}</div>
+      <div class="dim" style="font-size:12px;margin-top:10px">${GP.cloud && GP.cloud.user ? "Signed in: your saves are kept in your Google account too, so they follow you to other computers." : "Saves live in this browser. Sign in with Google to keep them safe and use them on other computers."}</div></div>`);
+  }
+  on("gp:saves", el => allSaves(el && el.dataset ? el.dataset.k || "" : ""));
   on("gp:del", el => {
-    if (el.dataset.sure) { Store.del(el.dataset.id); renderHome(); toast("Save deleted"); return; }
+    if (el.dataset.sure) { Store.del(el.dataset.id); if (el.dataset.from === "all") allSaves(); else renderHome(); toast("Save deleted"); return; }
     el.dataset.sure = "1"; el.textContent = "Sure? Click again"; el.classList.add("pri");
-    setTimeout(() => { if (el.isConnected) { delete el.dataset.sure; el.textContent = "Delete"; el.classList.remove("pri"); } }, 3000);
+    setTimeout(() => { if (el.isConnected) { delete el.dataset.sure; el.textContent = "Delete"; el.classList.remove("pri"); } }, 4500);
   });
   on("gp:break", el => { settings.breakMin = +el.dataset.m; saveSettings(); renderHome(); toast(settings.breakMin ? `Break timer: ${settings.breakMin} minutes` : "Break timer off"); });
   on("gp:gfx", el => { settings.gfx = el.dataset.k; saveSettings(); renderHome(); toast(`Graphics: ${el.textContent}`); });
   on("gp:folder", () => bridge() && bridge().postMessage({ type: "folder" }));
   // ---- save file: everything this browser keeps (careers, settings, profile) in one file you can take anywhere ----
   function backupData() { flush(); const out = { app: "corsaro", v: 1, at: Date.now(), data: {} }; try { for (let i = 0; i < localStorage.length; i++) { const k = localStorage.key(i); if (k && k.startsWith("gp-")) out.data[k] = localStorage.getItem(k); } } catch (e) { } return out; }
-  function restoreData(o) { if (!o || (o.app !== "grid-pitch" && o.app !== "apexion" && o.app !== "corsaro") || !o.data) throw new Error("not an Formula Corsaro save"); Object.entries(o.data).forEach(([k, v]) => { if (k.startsWith("gp-")) localStorage.setItem(k, v); }); }
+  // bring in saves from a backup or your Google account WITHOUT wiping what's on this browser:
+  // every save from both sides is kept, and where both have the same one, the more recently played copy wins
+  function restoreData(o) {
+    if (!o || (o.app !== "grid-pitch" && o.app !== "apexion" && o.app !== "corsaro") || !o.data) throw new Error("not an Formula Corsaro save");
+    const J = (t, d) => { try { return JSON.parse(t) || d; } catch (e) { return d; } }, inc = o.data;
+    const del = new Set([...J(localStorage.getItem("gp-deleted"), []), ...J(inc["gp-deleted"], [])]);
+    const byId = {}; J(localStorage.getItem("gp-index"), []).forEach(m => { if (m && m.id) byId[m.id] = { m, src: "here" }; });
+    J(inc["gp-index"], []).forEach(m => { if (!m || !m.id) return; const c = byId[m.id]; if (!c || (m.updated || 0) > (c.m.updated || 0)) byId[m.id] = { m, src: "in" }; });
+    Object.entries(inc).forEach(([k, v]) => {
+      if (!k.startsWith("gp-") || k === "gp-index" || k === "gp-deleted") return;
+      const sv = k.match(/^gp-save-(.+)$/); if (sv && ((byId[sv[1]] && byId[sv[1]].src === "here" && localStorage.getItem(k)) || del.has(sv[1]))) return;
+      try { localStorage.setItem(k, v); } catch (e) { }
+    });
+    try { localStorage.setItem("gp-index", JSON.stringify(Object.values(byId).map(x => x.m).filter(m => !del.has(m.id)))); localStorage.setItem("gp-deleted", JSON.stringify([...del].slice(-200))); } catch (e) { }
+    repairIndex();
+  }
+  // a save whose file is here but isn't in the list (an older version could lose track of them): put it back
+  function repairIndex() {
+    if (bridge()) return 0;
+    let added = 0;
+    try {
+      const idx = J0(localStorage.getItem("gp-index"), []), have = new Set(idx.map(m => m.id)), del = new Set(J0(localStorage.getItem("gp-deleted"), []));
+      for (let i = 0; i < localStorage.length; i++) {
+        const k = localStorage.key(i), m = k && k.match(/^gp-save-(.+)$/); if (!m || have.has(m[1]) || del.has(m[1])) continue;
+        let st = null; try { st = JSON.parse(LZ.read(localStorage.getItem(k))); } catch (e) { } if (!st || !st.kind || !games[st.kind]) continue;
+        let meta = {}; try { meta = games[st.kind].meta(st) || {}; } catch (e) { }
+        idx.push(Object.assign({ id: m[1], kind: st.kind, updated: st.updated || st.savedAt || 1 }, meta)); added++;
+      }
+      if (added) localStorage.setItem("gp-index", JSON.stringify(idx));
+    } catch (e) { }
+    return added;
+  }
+  const J0 = (t, d) => { try { return JSON.parse(t) || d; } catch (e) { return d; } };
   on("gp:backup", async () => {
     const o = backupData(), json = JSON.stringify(o), name = `corsaro-save-${new Date().toISOString().slice(0, 10)}.json`;
     if (GP.cloud && GP.cloud.download && await GP.cloud.download(name, json)) return;
@@ -272,6 +353,10 @@ const GP = (() => {
   on("gp:restore", () => { const i = document.createElement("input"); i.type = "file"; i.accept = ".json,application/json"; i.onchange = () => { const f = i.files[0]; if (!f) return; f.text().then(t => { try { restoreData(JSON.parse(t)); try { settings = Object.assign({ breakMin: 20 }, JSON.parse(localStorage.getItem("gp-settings") || "{}")); } catch (e) { } toast("Save loaded"); renderHome(); } catch (e) { toast("That file isn't an Formula Corsaro save"); } }); }; i.click(); });
   on("gp:close", () => close());
 
-  function boot() { renderHome(); }
-  return { backupData, restoreData, setSettings: o => { settings = Object.assign({ breakMin: 20 }, o || {}); }, ic, U, Store, _loaded, flush, autosave, start, home, shell, modal, close, toast, on, games, boot, get cur() { return cur; }, get busy() { return mouseIsDown; }, settings: () => settings, saveSettings, bridge, renderHome, DIFF, diffPicker };
+  function squeeze() {
+    if (bridge()) return;
+    try { Object.keys(localStorage).forEach(k => { if (!/^gp-save-/.test(k)) return; const v = localStorage.getItem(k); if (v && v.charCodeAt(0) !== 2 && v.length > 20000) { const z = LZ.pack(v); if (LZ.unpack(z) === v) localStorage.setItem(k, z); } }); } catch (e) { console.warn("[saves]", e); }
+  }
+  function boot() { try { squeeze(); repairIndex(); } catch (e) { } renderHome(); }
+  return { backupData, restoreData, repairIndex, LZ, setSettings: o => { settings = Object.assign({ breakMin: 20 }, o || {}); }, ic, U, Store, _loaded, flush, autosave, start, home, shell, modal, close, toast, on, games, boot, get cur() { return cur; }, get busy() { return mouseIsDown; }, settings: () => settings, saveSettings, bridge, renderHome, DIFF, diffPicker };
 })();

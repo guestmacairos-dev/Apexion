@@ -20,15 +20,15 @@
   let auth, db, uid = null, busy = false, lastJson = "", timer = 0;
   const head = () => db.collection("saves").doc(uid), part = k => db.collection("saves").doc(uid).collection("parts").doc(String(k));
 
-  async function pull() {
+  async function pull(always) {
     const h = await head().get();
     if (h.exists) {
       const H = h.data();
-      if (H.at > stamp() + 1000) {
+      if (always || H.at > stamp() + 1000) { // (on sign-in we always merge: saves from both sides are kept)
         const parts = []; for (let k = 0; k < H.n; k++) { const p = await part(k).get(); parts.push(p.exists ? p.data().s : ""); }
         const o = JSON.parse(await gunzip({ z: H.z, s: parts.join("") }));
         GP.restoreData(o); setStamp(H.at); try { GP.setSettings(JSON.parse(localStorage.getItem("gp-settings") || "{}")); } catch (e) { }
-        GP.toast("Loaded your save");
+        if (!always || H.at > stamp() + 1000) GP.toast("Loaded your saves");
       }
       return true;
     }
@@ -79,9 +79,9 @@
       uid = u.uid; C.user = { name: u.displayName || u.email || "Player", email: u.email || "" };
       say("Loading your save…");
       try {
-        const had = await pull();
+        await pull(true);
         C.on = true; C.status = "Saved to your Google account";
-        if (!had) await push(true); // first sign-in: whatever's on this browser becomes the online save
+        await push(true); // the merged set (this browser's saves plus your account's) becomes the online save
         redraw();
       } catch (e) { console.warn("[gsave]", e); say("Couldn't reach your save, try again"); return; }
       clearInterval(timer); timer = setInterval(push, 30000);

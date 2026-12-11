@@ -2,8 +2,47 @@
 // the version you last played (kept in your settings, so it works in the Mac app and on the website).
 // To add a version: put it at the top of the list and bump GP.VERSION (and VERSION in bugs.js).
 (() => {
-  GP.VERSION = "39";
+  GP.VERSION = "44";
   const CHANGES = [
+    { v: "44", items: [
+      "Easier driving: a new Handling setting. Easy (the default on Easy and Normal) gives more grip and stronger brakes, squeezes the throttle in smoothly on the keyboard so you don't spin up the wheels, and grass and kerbs barely slow you.",
+      "New Steering assist: stability control catches slides and the back of the car stays planted. On by default for Easy and Normal.",
+      "Braking assist now also helps on Normal (Low): it only steps in when you arrive at a corner much too fast.",
+      "AI that adapts to you: the game learns your pace as you drive (and remembers it) and slows the field to race with you, so you're not stuck at the back. It never makes them faster than the level you picked. On by default for Easy and Normal; your qualifying is judged against your own pace too.",
+      "Assists in the pause menu: change handling, steering, braking, ABS, traction control, racing line and adaptive AI mid-race, or pick Easiest / Some help / No help. Changes work straight away.",
+      "New racing line, like F1 25: a row of slim dashes on the road instead of a stripe.",
+      "The racing line is live: every dash ahead is worked out from where your speed is taking you. Red where you need to brake, amber to lift and at the apex, green to get on the throttle. Brake early and the red disappears in front of you; arrive too fast and it starts sooner.",
+      "New HUD, F1 25 style: a compact timing tower with the CORSARO header, the lap count and surnames; your position and current lap time top right with sector bars; round dials for battery, gear (with a rev ring) and speed. Settings › HUD style switches back to Classic.",
+      "Pit stops filmed like the TV: your arrival from the pit wall, a push-in, the overhead shot straight down on the box, a close-up on a wheel during long stops, and a low shot as you're released.",
+      "The jacks lift the car properly now, and it drops back onto the ground at the end of the stop. The pit clock shows the tyre change (old compound to new).",
+    ] },
+    { v: "43", items: [
+      "Saves fixed: having an F1 career and a football career at the same time no longer wipes one of them. Football saves were too big for the browser's storage, so saves are now packed about 8x smaller.",
+      "New 'All saves' screen: on the home page, Your saves › See all lists every F1 and football save (filter by game) so you can carry on from any of them.",
+      "Saves that had dropped off the list but were still stored in the browser are found and put back automatically.",
+      "Signing in with Google now merges the saves in your account with the ones in this browser, instead of replacing them. Deleted saves stay deleted.",
+      "Race starts fixed: the AI cars no longer launch faster than you off the grid. They now accelerate the same way your car does.",
+    ] },
+    { v: "42", items: [
+      "Football animations: players wind up and follow through on shots and passes, lean back for lofted balls, jump for headers, lunge into tackles, go to ground on slide tackles and hit the deck when they're fouled.",
+      "Keepers set themselves when a shot's coming, dive at full stretch, and hold the ball in their hands. Players look at the ball.",
+      "Celebrations: the scorer does the aeroplane, a knee slide, a fist pump or points to the sky, and his team-mates join in.",
+      "Smarter attacking: forwards time runs in behind the defence (and stay onside), midfielders show for the ball, and defenders track the runners. Through balls pick out players making runs.",
+      "New chip shot: U on the keyboard, or LB + B on a controller.",
+      "Set pieces: an aim arrow shows where your free kick, corner or throw is going, and direct free kicks get a target on the goal.",
+      "A referee and two assistants (with flags) on the pitch, running with play and the offside line.",
+      "Goal replays from three angles: wide, reverse angle and close-up.",
+    ] },
+    { v: "41", items: [
+      "Football movement rebuilt: players now have real momentum. They take a moment to get up to speed, plant and brake to change direction, and take wider turns the faster they run (wider still with the ball).",
+      "Real dribbling: the ball isn't glued to your boot any more. Walk and it stays close; sprint and you knock it a couple of yards ahead and run onto it, so a defender can nick a big touch off you.",
+      "First touch matters: a fizzed pass can bounce off a lesser player.",
+      "Ball flight: air drag slows long balls and shots, driven shots dip, lofted passes float on backspin, finesse shots still curl and the odd long-range thunderbolt knuckles.",
+      "Players lean into turns, lean forward when they accelerate and tap the ball as they dribble.",
+    ] },
+    { v: "40", items: [
+      "Announcements: news from the game's owner now shows in a bar at the bottom of the screen (never during a race or match) and on the home screen.",
+    ] },
     { v: "39", items: [
       "New: Kick-off. Football's free play mode, right on the main menu. Pick any two clubs from 18 leagues, choose who you control, the formation, kits, match length, difficulty and floodlights, and play straight away.",
       "Kick-off keeps your record, and after the whistle you can rematch, swap sides or pick new teams. It never touches your career saves.",

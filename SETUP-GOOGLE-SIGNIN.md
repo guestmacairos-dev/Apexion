@@ -52,6 +52,11 @@ service cloud.firestore {
       allow delete: if request.auth != null && (request.auth.uid == id || request.auth.token.email == 'YOUR-EMAIL@gmail.com');
       allow read: if request.auth != null && request.auth.token.email == 'YOUR-EMAIL@gmail.com';
     }
+    // announcements: everyone can read the current one; only the owner can post or take it down
+    match /announce/{doc} {
+      allow read: if true;
+      allow write: if request.auth != null && request.auth.token.email == 'YOUR-EMAIL@gmail.com';
+    }
     // online leaderboards: anyone can look, each player writes only their own best lap per track
     match /boards/{track}/laps/{uid} {
       allow read: if true;

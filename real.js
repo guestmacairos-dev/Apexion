@@ -928,7 +928,47 @@
     const act = {}; ["idle", "walk", "run"].forEach(n => { const a = mixer.clipAction(clip(n)); a.play(); a.setEffectiveWeight(n === "idle" ? 1 : 0); act[n] = a; });
     const bone = n => root.getObjectByName("mixamorig" + n);
     const wrap = new THREE.Group(); wrap.add(root);
-    return { root: wrap, body: root, mixer, act, mat, bones: { rLeg: bone("RightUpLeg"), lLeg: bone("LeftUpLeg"), rKnee: bone("RightLeg"), lArm: bone("LeftArm"), rArm: bone("RightArm"), spine: bone("Spine1"), hips: bone("Hips") } };
+    return { root: wrap, body: root, mixer, act, mat, bones: { rLeg: bone("RightUpLeg"), lLeg: bone("LeftUpLeg"), rKnee: bone("RightLeg"), lArm: bone("LeftArm"), rArm: bone("RightArm"), spine: bone("Spine1"), hips: bone("Hips"), head: bone("Head") } };
+  };
+  // ---------- football actions: poses layered on top of the run cycle ----------
+  // keyframes [time 0..1, {bone: [x, y, z] added rotation, _y: body lift, _rx/_rz: whole-body tilt}]
+  const KICK = (lean, hi) => [[0, {}],
+    [.34, { RightUpLeg: [.95, 0, 0], RightLeg: [1.55, 0, 0], RightFoot: [.4, 0, 0], LeftUpLeg: [-.18, 0, 0], LeftLeg: [.35, 0, 0], Spine: [.14, -.15, 0], LeftArm: [0, 0, .95], RightArm: [.3, 0, -.55] }],
+    [.55, { RightUpLeg: [-1.1 * hi, 0, 0], RightLeg: [.15, 0, 0], RightFoot: [.65, 0, 0], LeftUpLeg: [-.12, 0, 0], LeftLeg: [.4, 0, 0], Spine: [.25 - lean, .25, 0], LeftArm: [-.3, 0, 1.15], RightArm: [.5, 0, -.75] }],
+    [.78, { RightUpLeg: [-1.5 * hi, 0, 0], RightLeg: [.3, 0, 0], RightFoot: [.5, 0, 0], LeftLeg: [.25, 0, 0], Spine: [.05 - lean, .3, 0], LeftArm: [-.4, 0, .9], RightArm: [.4, 0, -.6] }],
+    [1, {}]];
+  const KF = {
+    kick: KICK(0, 1), lob: KICK(.35, 1.2),
+    header: [[0, {}], [.3, { _y: .35, Spine: [-.35, 0, 0], Head: [-.3, 0, 0], LeftArm: [0, 0, .9], RightArm: [0, 0, -.9], LeftLeg: [.6, 0, 0], RightLeg: [.6, 0, 0] }], [.5, { _y: .45, Spine: [.45, 0, 0], Head: [.5, 0, 0], LeftArm: [0, 0, 1], RightArm: [0, 0, -1], LeftLeg: [.7, 0, 0], RightLeg: [.5, 0, 0] }], [.8, { _y: .12, Spine: [.2, 0, 0], Head: [.2, 0, 0] }], [1, {}]],
+    poke: [[0, {}], [.4, { RightUpLeg: [-1.1, 0, .3], RightLeg: [.15, 0, 0], LeftLeg: [.65, 0, 0], LeftUpLeg: [-.3, 0, 0], Spine: [.35, 0, 0], _y: -.12, LeftArm: [0, 0, .7], RightArm: [0, 0, -.6] }], [1, {}]],
+    fall: [[0, {}], [.22, { _rx: 1.42, _y: .14, LeftArm: [-.4, 0, .5], RightArm: [-.4, 0, -.5], LeftLeg: [.3, 0, 0], Head: [-.5, 0, 0] }], [.72, { _rx: 1.47, _y: .14, LeftArm: [-.5, 0, .7], RightArm: [-.3, 0, -.4], RightLeg: [.5, 0, 0], Head: [-.6, 0, 0] }], [1, {}]],
+    slide: [[0, { _rx: -.62, _y: -.5, RightUpLeg: [-.95, 0, 0], RightLeg: [.05, 0, 0], RightFoot: [.3, 0, 0], LeftUpLeg: [-1.1, 0, -.25], LeftLeg: [1.5, 0, 0], Spine: [.3, 0, 0], LeftArm: [.7, 0, .7], RightArm: [.4, 0, -.9], Head: [.35, 0, 0] }], [1, { _rx: -.62, _y: -.5, RightUpLeg: [-.95, 0, 0], RightLeg: [.05, 0, 0], RightFoot: [.3, 0, 0], LeftUpLeg: [-1.1, 0, -.25], LeftLeg: [1.5, 0, 0], Spine: [.3, 0, 0], LeftArm: [.7, 0, .7], RightArm: [.4, 0, -.9], Head: [.35, 0, 0] }]],
+    throw: [[0, { LeftArm: [-.35, 0, 2.6], RightArm: [-.35, 0, -2.6], Spine: [-.25, 0, 0] }], [1, { LeftArm: [-.35, 0, 2.6], RightArm: [-.35, 0, -2.6], Spine: [-.25, 0, 0] }]],
+    gkSet: [[0, { LeftUpLeg: [-.45, 0, -.12], LeftLeg: [.9, 0, 0], RightUpLeg: [-.45, 0, .12], RightLeg: [.9, 0, 0], Spine: [.35, 0, 0], LeftArm: [-.55, 0, .75], RightArm: [-.55, 0, -.75], _y: -.16 }], [1, { LeftUpLeg: [-.45, 0, -.12], LeftLeg: [.9, 0, 0], RightUpLeg: [-.45, 0, .12], RightLeg: [.9, 0, 0], Spine: [.35, 0, 0], LeftArm: [-.55, 0, .75], RightArm: [-.55, 0, -.75], _y: -.16 }]],
+    gkDive: [[0, { LeftArm: [0, 0, 2.5], RightArm: [0, 0, -2.5], LeftUpLeg: [0, 0, -.15], RightUpLeg: [-.2, 0, .15], Head: [-.2, 0, 0] }], [1, { LeftArm: [0, 0, 2.5], RightArm: [0, 0, -2.5], LeftUpLeg: [0, 0, -.15], RightUpLeg: [-.2, 0, .15] }]],
+    gkHold: [[0, { LeftArm: [-1.15, 0, .3], RightArm: [-1.15, 0, -.3], Spine: [.1, 0, 0] }], [1, { LeftArm: [-1.15, 0, .3], RightArm: [-1.15, 0, -.3], Spine: [.1, 0, 0] }]],
+    plane: [[0, { LeftArm: [0, 0, 1.45], RightArm: [0, 0, -1.45], Head: [-.2, 0, 0] }], [1, { LeftArm: [0, 0, 1.45], RightArm: [0, 0, -1.45], Head: [-.2, 0, 0] }]],
+    knee: [[0, { _y: -.42, LeftUpLeg: [.05, 0, 0], RightUpLeg: [.05, 0, 0], LeftLeg: [1.62, 0, 0], RightLeg: [1.62, 0, 0], Spine: [-.45, 0, 0], Head: [-.35, 0, 0], LeftArm: [0, 0, 2.2], RightArm: [0, 0, -2.2] }], [1, { _y: -.42, LeftUpLeg: [.05, 0, 0], RightUpLeg: [.05, 0, 0], LeftLeg: [1.62, 0, 0], RightLeg: [1.62, 0, 0], Spine: [-.45, 0, 0], Head: [-.35, 0, 0], LeftArm: [0, 0, 2.2], RightArm: [0, 0, -2.2] }]],
+    fist: [[0, { RightArm: [0, 0, -2.7], LeftArm: [0, 0, .5], Spine: [-.1, 0, 0] }], [1, { RightArm: [0, 0, -2.7], LeftArm: [0, 0, .5], Spine: [-.1, 0, 0] }]],
+    sky: [[0, { LeftArm: [-.4, 0, 2.5], RightArm: [-.4, 0, -2.5], Head: [-.5, 0, 0], Spine: [-.2, 0, 0] }], [1, { LeftArm: [-.4, 0, 2.5], RightArm: [-.4, 0, -2.5], Head: [-.5, 0, 0], Spine: [-.2, 0, 0] }]],
+    armsUp: [[0, { LeftArm: [0, 0, 2.0], RightArm: [0, 0, -2.0] }], [1, { LeftArm: [0, 0, 2.0], RightArm: [0, 0, -2.0] }]],
+  };
+  R.poseNames = Object.keys(KF);
+  R.pose = (P, name, t, amp = 1) => {
+    const K = KF[name]; if (!K || amp <= 0) return; t = Math.max(0, Math.min(1, t));
+    let i = 0; while (i < K.length - 2 && t > K[i + 1][0]) i++;
+    const [t0, A] = K[i], [t1, B] = K[i + 1], u0 = t1 > t0 ? (t - t0) / (t1 - t0) : 0, u = u0 * u0 * (3 - 2 * u0);
+    const bm = P.bmap || (P.bmap = {}), seen = {};
+    [A, B].forEach(Q => Object.keys(Q).forEach(k => seen[k] = 1));
+    Object.keys(seen).forEach(k => {
+      const a = A[k], b = B[k], m = (x, y) => (x || 0) + ((y || 0) - (x || 0)) * u;
+      if (k === "_y") { P.body.position.y += m(a, b) * amp; return; }
+      if (k === "_rx") { P.body.rotation.x += m(a, b) * amp; return; }
+      if (k === "_rz") { P.body.rotation.z += m(a, b) * amp; return; }
+      const bone = bm[k] || (bm[k] = P.body.getObjectByName("mixamorig" + k)); if (!bone) return;
+      const z3 = [0, 0, 0], aa = a || z3, bb = b || z3;
+      bone.rotation.x += m(aa[0], bb[0]) * amp; bone.rotation.y += m(aa[1], bb[1]) * amp; bone.rotation.z += m(aa[2], bb[2]) * amp;
+    });
   };
   // blend idle / walk / run by speed (m/s)
   R.animate = (P, speed, dt) => {

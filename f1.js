@@ -340,7 +340,7 @@
   }
   // a lap you drove yourself: ~115% of the perfect lap is your driver's usual pace; better or worse moves you up or down
   const DRIVE_NEUTRAL = { easy: 1.25, normal: 1.15, hard: 1.10, legend: 1.06 }, AI_OFF = { easy: .35, normal: 0, hard: -.12, legend: -.25 };
-  const driveDelta = (R, ratio) => U.clamp((ratio - (R.neutral || DRIVE_NEUTRAL[R.diff] || 1.15)) * .12, -.015, .03) * R.ref;
+  const driveDelta = (R, ratio) => { const nb = R.neutral || DRIVE_NEUTRAL[R.diff] || 1.15, n = GP.Track.adaptN ? GP.Track.adaptN(R.diff, nb) : nb; return U.clamp((ratio - n) * .12, -.015, .03) * R.ref; };
   function qualify(st, R, drove) {
     const wet = rainingAt(R, 0);
     const out = R.cars.map(c => {
@@ -1012,7 +1012,10 @@
       <div class="card"><h3>Difficulty</h3>${row("AI level", "0 is very slow, 110 is beyond Legend. Your own laps are judged against it too.", `<div class="row" style="gap:10px"><input type="range" min="0" max="110" value="${lvl}" data-f1set="ai" style="width:180px"><b class="num" id="aiLvl" style="width:28px">${lvl}</b></div>`)}
         ${row("Presets", "Easy 20 · Normal 60 · Hard 80 · Legend 96", GP.diffPicker(st.diff, "f1:diff", "f1"))}</div>
       <div class="card"><h3>Driving assists</h3>
-        ${row("Braking assist", "Brakes for you when you arrive too fast", seg("g", "brakeAssist", g.brakeAssist, [["auto", "Auto"], ["off", "Off"], ["low", "Low"], ["full", "Full"]]))}
+        ${row("Handling", "Easy: more grip and braking, smooth throttle, grass barely slows you. Auto: Easy on Easy/Normal, Standard on Hard, Sim on Legend", seg("g", "handling", g.handling, [["auto", "Auto"], ["easy", "Easy"], ["standard", "Standard"], ["sim", "Sim"]]))}
+        ${row("Steering assist", "Catches slides for you and keeps the back of the car steady. Auto: on for Easy and Normal", seg("g", "steerAssist", g.steerAssist, [["auto", "Auto"], [true, "On"], [false, "Off"]]))}
+        ${row("AI adapts to you", "Learns your pace as you drive and slows the field to race with you (never faster than your level). Auto: on for Easy and Normal", seg("g", "aiAdapt", g.aiAdapt, [["auto", "Auto"], [true, "On"], [false, "Off"]]))}
+        ${row("Braking assist", "Brakes for you when you arrive too fast. Auto: full on Easy, low on Normal", seg("g", "brakeAssist", g.brakeAssist, [["auto", "Auto"], ["off", "Off"], ["low", "Low"], ["full", "Full"]]))}
         ${row("ABS", "Off: lock the fronts if you brake while turning", seg("g", "abs", g.abs, [[true, "On"], [false, "Off"]]))}
         ${row("Traction control", "Full includes stability control, which catches slides. Off: wheelspin and slides are yours to catch", seg("g", "tc", g.tc, [["full", "Full"], ["medium", "Medium"], ["off", "Off"]]))}
         ${row("Racing line", "", seg("g", "line", g.line, [["auto", "Auto"], ["full", "Full"], ["corners", "Corners only"], ["off", "Off"]]))}
@@ -1028,6 +1031,7 @@
         ${row("Safety Car", "Cars can stop on track: the Safety Car or a Virtual Safety Car comes out", seg("g", "safetyCar", g.safetyCar, [[true, "On"], [false, "Off"]]))}
         ${row("Flashbacks", "Rewind the last few seconds after a mistake (F, or from the pause menu)", seg("g", "flashback", g.flashback, [[true, "On"], [false, "Off"]]))}</div>
       <div class="card"><h3>HUD &amp; camera</h3>
+        ${row("HUD style", "F1 25: timing tower, lap time top right, round dials. Classic: the old layout", seg("g", "hud", g.hud, [["f125", "F1 25"], ["classic", "Classic"]]))}
         ${row("Proximity arrows", "Red arrows when a car is alongside or behind", seg("g", "arrows", g.arrows, [[true, "On"], [false, "Off"]]))}
         ${row("Car data panel", "Tyre temps and wear, energy, damage, pit (Tab)", seg("g", "mfd", g.mfd, [[true, "On"], [false, "Off"]]))}
         ${row("Mini-map", "", seg("g", "minimap", g.minimap, [[true, "On"], [false, "Off"]]))}

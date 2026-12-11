@@ -100,6 +100,10 @@
     const vs = GP.Track_voices ? GP.Track_voices() : [];
     GP.modal(`<div class="fr"><div class="row"><h2 style="margin:0">Driving settings</h2><div class="grow"></div><button class="btn ghost" data-a="fr:open">‹ Back</button></div>
       <div class="set-list" style="margin-top:12px">
+      ${row("HUD style", "", sg("hud", g.hud, [["f125", "F1 25"], ["classic", "Classic"]]))}
+      ${row("Handling", "Easy: more grip, smooth throttle", sg("handling", g.handling, [["auto", "Auto"], ["easy", "Easy"], ["standard", "Standard"], ["sim", "Sim"]]))}
+      ${row("Steering assist", "Catches slides, steadier rear", sg("steerAssist", g.steerAssist, [["auto", "Auto"], [true, "On"], [false, "Off"]]))}
+      ${row("AI adapts to you", "Slows the field to your pace", sg("aiAdapt", g.aiAdapt, [["auto", "Auto"], [true, "On"], [false, "Off"]]))}
       ${row("Braking assist", "", sg("brakeAssist", g.brakeAssist, [["auto", "Auto"], ["off", "Off"], ["low", "Low"], ["full", "Full"]]))}
       ${row("ABS", "", sg("abs", g.abs, [[true, "On"], [false, "Off"]]))}
       ${row("Traction control", "", sg("tc", g.tc, [["full", "Full"], ["medium", "Medium"], ["off", "Off"]]))}
