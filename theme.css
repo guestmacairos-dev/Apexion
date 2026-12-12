@@ -869,3 +869,7 @@ body.pf-on{background:radial-gradient(1200px 600px at 80% -10%,rgba(167,139,250,
 .hud25 .f1-row .pill{font-size:10px;padding:3px 8px}
 .pt-wrap.hud25.touch .f1-dash{transform:translateX(-50%) scale(.78);transform-origin:bottom center}
 .pt-wrap.hud25.touch .pt-top{transform:scale(.8);transform-origin:top right}
+/* v44: announcement pop-up (like What's new) */
+.ann-tag{background:#2563eb}.ann-pop.k-update .ann-tag{background:#16a34a}.ann-pop.k-event .ann-tag{background:#ca8a04}.ann-pop.k-urgent .ann-tag{background:#e10600}
+.ann-body{margin-top:12px;line-height:1.55;white-space:pre-line;font-size:15px}
+#annBar{display:none!important}

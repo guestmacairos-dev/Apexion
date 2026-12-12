@@ -2,8 +2,12 @@
 // the version you last played (kept in your settings, so it works in the Mac app and on the website).
 // To add a version: put it at the top of the list and bump GP.VERSION (and VERSION in bugs.js).
 (() => {
-  GP.VERSION = "44";
+  GP.VERSION = "45";
   const CHANGES = [
+    { v: "45", items: [
+      "Saves have their own tile on the home menu (key 5): every F1 and football save in one place, with Continue and Delete.",
+      "Announcements now pop up like What's new, once, on the menu (never during a race or a match). The old bar along the bottom covered your saves; that's gone. See it again in Settings › 📣 Announcement.",
+    ] },
     { v: "44", items: [
       "Easier driving: a new Handling setting. Easy (the default on Easy and Normal) gives more grip and stronger brakes, squeezes the throttle in smoothly on the keyboard so you don't spin up the wheels, and grass and kerbs barely slow you.",
       "New Steering assist: stability control catches slides and the back of the car stays planted. On by default for Easy and Normal.",

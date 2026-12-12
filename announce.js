@@ -1,5 +1,5 @@
 // Formula Corsaro: announcements. The game's owner (GP_OWNER in firebase-config.js) can post a message that every
-// player sees: a bar across the top of the screen (it never interrupts a race) and a note on the home screen.
+// player sees as a pop-up on the menu, like What's new (never over a race or a match).
 // Anyone can read the current announcement; only the owner's Google account can write it (the database rules enforce that).
 (() => {
   const U = GP.U, esc = U.esc, KINDS = { news: ["📣", "News"], update: ["🆕", "New update"], event: ["🏁", "Event"], urgent: ["⚠️", "Important"] };
@@ -8,25 +8,32 @@
   const markSeen = id => { try { localStorage.setItem("gp-ann-seen", id); } catch (e) { } };
   const homeAgain = () => { try { if (!GP.cur && document.querySelector(".home2") && !document.getElementById("modal")) GP.renderHome(); } catch (e) { } };
 
-  // the bar across the top
-  function bar() {
-    let el = document.getElementById("annBar"); const a = A.cur;
-    const racing = ["ptw", "pmw"].some(id => { const w = document.getElementById(id); return w && w.getClientRects().length; }) || [...document.querySelectorAll(".pm")].some(w => w.getClientRects().length);
-    if (!a || !a.on || a.id === seen() || racing) { if (el) el.remove(); return; }
-    if (!el) { el = document.createElement("div"); el.id = "annBar"; document.body.appendChild(el); }
+  // a pop-up like "What's new": once per announcement, only on the menus (never over a race or a match, never on top
+  // of another window). "📣 Announcement" in Settings shows it again while it's up.
+  const racing = () => ["ptw", "pmw"].some(id => { const w = document.getElementById(id); return w && w.getClientRects().length; }) || [...document.querySelectorAll(".pm")].some(w => w.getClientRects().length);
+  function card(a) {
     const k = KINDS[a.kind] || KINDS.news;
-    el.className = "ann-bar k-" + (a.kind || "news");
-    el.innerHTML = `<span class="ann-ic">${k[0]}</span><div class="ann-tx"><b>${esc(a.title || k[1])}</b>${a.text ? `<span>${esc(a.text)}</span>` : ""}</div><button class="btn sm" data-a="an:ok">Got it</button>`;
+    return `<div class="wn ann-pop k-${a.kind || "news"}"><div class="wn-h"><span class="wn-tag ann-tag">${k[0]} ${k[1].toUpperCase()}</span><h2>${esc(a.title || k[1])}</h2></div>
+      ${a.text ? `<div class="ann-body">${esc(a.text)}</div>` : ""}
+      <div class="row" style="justify-content:flex-end;margin-top:16px"><button class="btn pri" data-a="an:ok">Got it</button></div></div>`;
   }
-  GP.on("an:ok", () => { if (A.cur) markSeen(A.cur.id); bar(); });
-  // the note on the home screen (stays until the owner takes it down)
-  A.home = () => { const a = A.cur; if (!a || !a.on) return ""; const k = KINDS[a.kind] || KINDS.news; return `<div class="ann-home k-${a.kind || "news"}"><span>${k[0]}</span><div><b>${esc(a.title || k[1])}</b>${a.text ? `<p>${esc(a.text)}</p>` : ""}</div></div>`; };
+  function pop() {
+    const a = A.cur; if (!a || !a.on || a.id === seen()) return;
+    if (!document.querySelector(".home2") || document.getElementById("modal") || racing() || GP.cur) return;
+    const st = GP.settings && GP.settings(); if (st && (!st.introSeen || st.seenVer !== GP.VERSION)) return; // the tour / What's new go first
+    GP.modal(card(a));
+  }
+  A.show = () => { if (A.cur && A.cur.on) GP.modal(card(A.cur)); else GP.toast("No announcement right now"); };
+  GP.on("an:ok", () => { if (A.cur) markSeen(A.cur.id); GP.close(); });
+  GP.on("an:show", () => A.show());
+  A.home = () => ""; // nothing on the home screen itself any more
+  const bar = pop;
 
   // the owner's editor
   function editor() {
     if (!A.isOwner()) { GP.toast("Only the game's owner can post announcements"); return; }
     const a = A.cur && A.cur.on ? A.cur : null;
-    GP.modal(`<div class="hs-modal ann-ed"><h2>📣 Announcement</h2><p class="dim" style="margin-top:-6px">Everyone playing sees this in a bar at the top of the screen (it waits politely during races), and on the home screen until you take it down.</p>
+    GP.modal(`<div class="hs-modal ann-ed"><h2>📣 Announcement</h2><p class="dim" style="margin-top:-6px">Everyone sees this as a pop-up on the menu (like What's new) the next time they're not in a race or a match. They can see it again in Settings › 📣 Announcement until you take it down.</p>
       <div class="lbl">Type</div><div class="row wrap" id="annKind">${Object.entries(KINDS).map(([k, v]) => `<button class="btn sm ${(a ? a.kind : "news") === k ? "pri" : ""}" data-a="an:kind" data-k="${k}">${v[0]} ${v[1]}</button>`).join("")}</div>
       <div class="lbl" style="margin-top:10px">Headline</div><input id="annT" maxlength="80" placeholder="e.g. v39 is out: Kick-off mode!" value="${a ? esc(a.title || "") : ""}" style="width:100%">
       <div class="lbl" style="margin-top:10px">Message <span class="dim">(optional)</span></div><textarea id="annX" maxlength="400" rows="4" placeholder="What do you want everyone to know?" style="width:100%">${a ? esc(a.text || "") : ""}</textarea>
