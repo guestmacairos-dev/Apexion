@@ -93,9 +93,12 @@
   }
   function carModel(car, year) {
     const p = car.power || 85, ad = ((car.aero || 85) + (car.chassis || 85)) / 2, E = eraOf(year);
-    return { vmax: (82 + (p - 60) * .24) * E.v, acc: (9 + (p - 60) * .08) * E.acc, brake: E.br, bk: E.bk, l0: E.l0, l1: E.l1, grip: .9 + (ad - 60) * .006, year };
+    // v48: aero and chassis no longer blur into one number. Chassis = mechanical grip (slow corners), aero = downforce
+    // (grows with speed: fast corners). Equal stats give exactly the old grip, so balance between equal cars is unchanged.
+    const gA = .9 + ((car.aero || 85) - 60) * .006, gC = .9 + ((car.chassis || 85) - 60) * .006, g = .9 + (ad - 60) * .006;
+    return { vmax: (82 + (p - 60) * .24) * E.v, acc: (9 + (p - 60) * .08) * E.acc, brake: E.br, bk: E.bk, l0: E.l0, l1: E.l1, grip: g, kL: gC / g, kH: gA / g, year };
   }
-  const latMax = (m, v) => ((m.l0 || 20) + (m.l1 == null ? 19 : m.l1) * Math.min(1, v / m.vmax)) * m.grip;
+  const latMax = (m, v) => { const f = Math.min(1, v / m.vmax); return ((m.l0 || 20) + (m.l1 == null ? 19 : m.l1) * f) * m.grip * ((m.kL || 1) * (1 - f) + (m.kH || 1) * f); }; // v48: slow corners lean on chassis (mechanical grip), fast ones on aero
   const SLM_V = 1.05; // Straight Line Mode: flat wings on the straights, about 5% more top speed
   // the straight-line zones: long runs where no corner limits the car, starting after the exit and closing before the braking
   function zonesOf(tr) {
@@ -628,6 +631,8 @@
   const towerHead = (G, sub2) => `<div class="tw-h"><span class="tw-logo"><i></i>CORSARO</span><b>${G.mode === "race" ? "RACE" : G.qs || G.mode === "quali" ? "QUALIFYING" : "PRACTICE"}</b></div><div class="tw-lap">${sub2}</div>`;
   const surname = (G, x) => { const n = String((x.mine ? G.opts.driverName : x.name) || x.ab || "").trim(), w = n.split(/\s+/); return (w.length > 1 ? w.slice(1).join(" ") : n).toUpperCase().slice(0, 14); };
   const fmtD = d => (d >= 0 ? "+" : "−") + Math.abs(d).toFixed(3);
+  // v48: a quick broadcast-style dip to black when you change camera (skipped with reduced motion)
+  function camCut() { if (GP.reduceMotion && GP.reduceMotion()) return; const w = document.getElementById("ptw"); if (!w) return; let el = document.getElementById("ptCut"); if (!el) { el = document.createElement("div"); el.id = "ptCut"; el.className = "pt-cut"; w.appendChild(el); } el.classList.remove("go"); void el.offsetWidth; el.classList.add("go"); }
   function flash(G, txt, cls, secs) { G.toast = { txt, cls: cls || "", until: G.clock + (secs || 2.2) }; }
   // the engineer asks, you answer: two or three quick replies (click, or press 1 / 2 / 3) for a few seconds
   function radioAsk(G, txt, choices, secs = 9) {
@@ -1545,9 +1550,11 @@
       // TV pit camera (set above)
     } else if (V.P && G.phase === "ready") {
       // before the start: a slow orbit of your car, like the grid shots in the F1 games
+      // v48: during the broadcast opener's grid page the camera visits the pole-sitter
+      const fo = G.introFocus && G.introFocus.m ? G.introFocus : null, tx = fo ? fo.a.x : c.x, tz = fo ? fo.a.y : c.y, th = fo ? fo.a.h : c.h, ty = fo ? fo.m.position.y : cy;
       V.introA = (V.introA == null ? 2.4 : V.introA) + .0045; const r = 6.4 + Math.sin(V.introA * .7) * .8;
-      camera.position.set(c.x + Math.cos(c.h + V.introA) * r, 1.15 + Math.sin(V.introA * .5) * .35 + cy, c.y + Math.sin(c.h + V.introA) * r);
-      camera.fov = 42; camera.lookAt(c.x, .55 + cy, c.y); car.visible = true; V.cockpit.visible = false;
+      camera.position.set(tx + Math.cos(th + V.introA) * r, 1.15 + Math.sin(V.introA * .5) * .35 + ty, tz + Math.sin(th + V.introA) * r);
+      camera.fov = 42; camera.lookAt(tx, .55 + ty, tz); car.visible = true; V.cockpit.visible = false;
     } else if (V.P && cam === "tv") {
       // the camera whose spot is just ahead of you along the lap, or just behind once you're past it
       const S = tvSpots(G), d = ((c.dist % G.tr.len) + G.tr.len) % G.tr.len;
@@ -1611,7 +1618,7 @@
     return g;
   }
   function build3DReal(G, canvas) {
-    const RR = GP.Real, P = RR.renderer(canvas, { bloom: G.wet ? .12 : .2, threshold: .9, vignette: .3 });
+    const RR = GP.Real, P = RR.renderer(canvas, { bloom: G.wet ? .12 : .2, threshold: .9, vignette: .3, exposure: .74, sat: 1.11 }); // v48: a little less exposure and more saturation, so team colours read properly in daylight
     if (!P) return null;
     const tr = G.tr, scene = new THREE.Scene(), std = o => new THREE.MeshStandardMaterial(o);
     RIB_E = elevOf(tr);
@@ -1620,7 +1627,7 @@
     scene.fog = new THREE.Fog(night ? 0x0a0f1c : dusk ? 0xd9a77e : G.wet ? 0x8d99a6 : 0x9dbbd8, G.wet ? 90 : night ? 600 : 1100, G.wet ? 700 : night ? 2600 : 3400);
     const hemi = new THREE.HemisphereLight(night ? 0xd6dcff : dusk ? 0xffd2a8 : 0xdfefff, night ? 0x4a4a52 : 0x4a6b3a, night ? 1.45 : G.wet ? .9 : .45); scene.add(hemi);
     // at night the "sun" is the floodlighting: high overhead, bright, warm white
-    const sun = RR.sunLight(scene, night ? new THREE.Vector3(.25, 1, .2).normalize() : sky.sun, { intensity: night ? 3.3 : dusk ? 2.1 : G.wet ? .7 : 2.8, color: night ? 0xfff1dc : dusk ? 0xffb27a : undefined, size: 34, map: RR.mode() === "high" ? 1024 : 2048 });
+    const sun = RR.sunLight(scene, night ? new THREE.Vector3(.25, 1, .2).normalize() : sky.sun, { intensity: night ? 3.3 : dusk ? 2.1 : G.wet ? .7 : 2.8, color: night ? 0xfff1dc : dusk ? 0xffb27a : undefined, size: 34, map: [768, 768, 1024, 2048][RR.tier()] });
     if (night) P.renderer.toneMappingExposure = 1.18; // floodlit: bright and even, like the real night races
     const [x0, y0, x1, y1] = tr.box, cx = (x0 + x1) / 2, cz = (y0 + y1) / 2, size = Math.max(x1 - x0, y1 - y0) + 2400;
     // grass everywhere, with fine texture
@@ -1827,7 +1834,7 @@
       [[-5.5, -4.5], [-5.5, -3.6], [-5.5, -2.7], [5.5, -4.5], [5.5, -3.6], [5.5, -2.7]].forEach(([px, pz]) => { const t2 = new THREE.Mesh(tyreStack, blM); t2.position.set(px, 0, pz); t2.castShadow = true; g.add(t2); });
       box(1.6, 1.1, .7, -4.8, .55, -6.2, std({ color: 0xb91c1c, roughness: .4, metalness: .4 })); box(1.6, .9, .7, 4.8, .45, -6.2, deskM);
       // a few of the team inside, at work
-      if (RR.mode() === "ultra") [[-2.2, -3.2, "stand"], [2.6, -4.6, "squat"], [.4, -5.8, "stand"]].forEach(([px, pz, pose]) => { const m = RR.crewman(T.col, T.acc); m.idle = pose; m.root.position.set(px, 0, pz); m.root.rotation.y = Math.random() * 6; m.root.traverse(o => o.castShadow = false); m.root.userData.rigid = 1; g.add(m.root); garCrew.push(m); });
+      if (RR.tier() >= 3) [[-2.2, -3.2, "stand"], [2.6, -4.6, "squat"], [.4, -5.8, "stand"]].forEach(([px, pz, pose]) => { const m = RR.crewman(T.col, T.acc); m.idle = pose; m.root.position.set(px, 0, pz); m.root.rotation.y = Math.random() * 6; m.root.traverse(o => o.castShadow = false); m.root.userData.rigid = 1; g.add(m.root); garCrew.push(m); });
       // the box painted in the working lane, and the team name on the ground in front of the garage
       const bf = boxFrame(tr, i), bp = bf.w(0, 0), mk = new THREE.Mesh(new THREE.PlaneGeometry(9, 4.2), new THREE.MeshStandardMaterial({ map: txtTex(512, 240, (c, w, h) => {
         c.strokeStyle = "#f4f4f2"; c.lineWidth = 6; c.strokeRect(20, 18, w - 40, h - 36); c.fillStyle = "#facc15";
@@ -1857,7 +1864,7 @@
         const m = new THREE.MeshBasicMaterial({ color: 0x0b0c0e, toneMapped: false }), led = new THREE.Mesh(new THREE.PlaneGeometry(1.32, .82), m); led.position.set(0, 3.5, .095); g.add(led);
         FL.push({ d, m, k: "" }); } }
     // marshal posts around the lap: a small cabin behind the barrier, marshals in orange with flags
-    if (RR.mode() === "ultra") { const cabM = std({ color: 0xe5e7eb, roughness: .6 }), roofM = std({ color: 0xf97316, roughness: .5 }), flagY = std({ color: 0xfacc15, roughness: .7, side: THREE.DoubleSide });
+    if (RR.tier() >= 3) { const cabM = std({ color: 0xe5e7eb, roughness: .6 }), roofM = std({ color: 0xf97316, roughness: .5 }), flagY = std({ color: 0xfacc15, roughness: .7, side: THREE.DoubleSide });
       for (let d = 220, k = 0; d < tr.len - 300 && k < 14; d += 420, k++) { if (pitSpOf(tr, d) != null || inPitGap(tr, d)) continue;
         const p = at(tr, d / tr.len), sd = k % 2 ? 1 : -1, o = sd * (WO + 2.2), x = p.x - Math.sin(p.ang) * o, z = p.y + Math.cos(p.ang) * o;
         const post = new THREE.Group(); post.position.set(x, 0, z); post.rotation.y = -p.ang; scene.add(post);
@@ -1870,7 +1877,7 @@
       } }
     // braking boards: 150, 100 and 50 m before every big stop, on the outside of the corner, like a real circuit, so
     // you can learn your braking points (they're also where the racing line turns red when you're on the limit)
-    if (RR.mode() === "ultra") {
+    if (RR.tier() >= 3) {
       const v = G.prof.v, n = tr.n, vm = G.m.vmax, lat = raceLat(tr), boardTex = {}, postM = std({ color: 0x9ca3af, roughness: .5 });
       const tx = t => boardTex[t] || (boardTex[t] = (() => { const c = document.createElement("canvas"); c.width = 128; c.height = 96; const q = c.getContext("2d"); q.fillStyle = "#fff"; q.fillRect(0, 0, 128, 96); q.strokeStyle = "#111"; q.lineWidth = 6; q.strokeRect(3, 3, 122, 90); q.fillStyle = "#111"; q.font = "900 58px Arial"; q.textAlign = "center"; q.textBaseline = "middle"; q.fillText(t, 64, 50); const T = new THREE.CanvasTexture(c); T.colorSpace = THREE.SRGBColorSpace; T.anisotropy = 8; return T; })());
       let lastEnd = -1e9, made = 0;
@@ -2084,7 +2091,7 @@
     if (V.skyObj) V.skyObj.position.copy(V.camera.position); if (V.clouds) V.clouds.position.set(V.camera.position.x, 0, V.camera.position.z);
     // the sun's shadow box follows you
     const cy = V.car.position.y; V.sun.target.position.set(c.x, cy, c.y); V.sun.position.copy(V.sun.target.position).addScaledVector(V.sunDir || (V.sunDir = V.sun.position.clone().normalize()), 220);
-    V.P.fx.uniforms.uBlur.value = GP.settings().blur === false || (G.replay && G.replay.photo) || G.show ? 0 : G.cam === "chase" || G.cam === "far" || G.cam === "tcam" ? U.clamp((c.v - 55) / 40, 0, 1) * .55 + (G.boost ? .25 : 0) : U.clamp((c.v - 60) / 50, 0, 1) * .3;
+    V.P.fx.uniforms.uBlur.value = GP.settings().blur === false || GP.Real.tier() <= 1 || (G.replay && G.replay.photo) || G.show ? 0 : G.cam === "chase" || G.cam === "far" || G.cam === "tcam" ? U.clamp((c.v - 55) / 40, 0, 1) * .55 + (G.boost ? .25 : 0) : U.clamp((c.v - 60) / 50, 0, 1) * .3;
     const LS = lampState(G); V.lamps.forEach(L => { const on = L.c === "rep" ? LS.rep[L.k] : LS[L.c][L.k]; if (L.c === "rep") L.m.emissive.setHex(on === "b" ? 0x2f6bff : on === "g" ? 0x18e05a : 0xff1a12); L.m.emissiveIntensity = on ? 9 : 0; });
     updateCrews(V, G, dt); (V.envTick || []).forEach(f => f(G.clock));
     { const FL = V.scene.userData.flagLights, MF = V.scene.userData.mflags, blink = Math.floor(G.clock * 3) % 2, S = G.sc && G.clock >= G.sc.t0;
@@ -2109,8 +2116,10 @@
     // tyre smoke when you lock up or light up the rears; spray in the wet
     const lock = !c.pit && (c.lock || c.spinR || (c.brk > .85 && c.v > 25 && c.scrub > .1) || (G.held === false && c.thr > .9 && c.v < 14 && c.v > 1));
     const emit = (x, z, k) => { const s = V.smoke[(V.smI = ((V.smI || 0) + 1) % V.smoke.length)]; s.life = 1.2 * k; s.s.visible = true; s.s.position.set(x, .5 + (V.Y ? V.Y(x, z) : 0), z); s.vx = (Math.random() - .5) * 2; s.vz = (Math.random() - .5) * 2; s.k = k; };
-    if ((lock && Math.random() < .5) || (G.wet && c.v > 25 && Math.random() < .5)) emit(c.x - Math.cos(c.h) * 2, c.y - Math.sin(c.h) * 2, G.wet ? .8 : 1);
-    if (G.wet) G.ai.forEach((a, i) => { if (a.v > 25 && Math.random() < .12 && Math.hypot(a.x - c.x, a.y - c.y) < 120) emit(a.x - Math.cos(a.h) * 2, a.y - Math.sin(a.h) * 2, .8); });
+    // v48: spray follows how wet the track is now (changing weather included), not just whether the race started wet
+    const wetK = G.wet ? 1 : G.wx ? U.clamp((G.wx.weff - .15) / .5, 0, 1) : 0;
+    if ((lock && Math.random() < .5) || (wetK > 0 && c.v > 25 && Math.random() < .5 * wetK)) emit(c.x - Math.cos(c.h) * 2, c.y - Math.sin(c.h) * 2, wetK > 0 && !lock ? .8 : 1);
+    if (wetK > 0) G.ai.forEach((a, i) => { if (a.v > 25 && Math.random() < .12 * wetK && Math.hypot(a.x - c.x, a.y - c.y) < 120) emit(a.x - Math.cos(a.h) * 2, a.y - Math.sin(a.h) * 2, .8); });
     V.smoke.forEach(s => { if (s.life <= 0) { s.s.visible = false; return; } s.life -= dt; const age = 1.2 * (s.k || 1) - s.life; s.s.position.x += s.vx * dt; s.s.position.z += s.vz * dt; s.s.position.y += dt * .6; const sc = 1.5 + age * 4; s.s.scale.set(sc, sc, 1); s.s.material.opacity = Math.max(0, s.life / 1.2) * .5; });
   }
 
@@ -2268,7 +2277,7 @@
   function gearOf(G) { const gears = 8, st = G.m.vmax * 1.05 / gears, v = G.car.v, gear = Math.min(gears - 1, Math.floor(v / st)); return { gear, rpm: U.clamp((v - gear * st) / st, 0, 1), shown: v < 1 ? "N" : gear + 1 }; }
 
   // ---------- settings for driving (shared with the settings screen) ----------
-  const CFG_DEF = { hud: "f125", abs: true, tc: "full", handling: "auto", steerAssist: "auto", aiAdapt: "auto", brakeAssist: "auto", line: "auto", autoAero: "auto", wear: "normal", damage: "reduced", arrows: true, mfd: true, minimap: true, radio: true, units: "kmh", fov: 0, shake: true, cam: "chase", pitCam: true, pitMode: "auto", trackLimits: true, safetyCar: true, flashback: true, sectors: true, camDist: 0, camH: 0, voice: true, teamRadio: true };
+  const CFG_DEF = { intro: true, hud: "f125", abs: true, tc: "full", handling: "auto", steerAssist: "auto", aiAdapt: "auto", brakeAssist: "auto", line: "auto", autoAero: "auto", wear: "normal", damage: "reduced", arrows: true, mfd: true, minimap: true, radio: true, units: "kmh", fov: 0, shake: true, cam: "chase", pitCam: true, pitMode: "auto", trackLimits: true, safetyCar: true, flashback: true, sectors: true, camDist: 0, camH: 0, voice: true, teamRadio: true };
   const cfgNow = () => Object.assign({}, CFG_DEF, (GP.settings().f1 || {}));
 
   // ---------- the session: practice, qualifying laps or a race ----------
@@ -2291,7 +2300,7 @@
     }
     if (name === "box" && G.mode === "race" && !G.car.pit) { G.boxReq = !G.boxReq; radio(G, G.boxReq ? `Box, box. ${TY[G.next].n}s${G.dmg.fw > .15 ? " and a new front wing" : ""}${G.dmg.rw > .2 ? " and a new rear wing" : ""} ready.` : "Okay, staying out.", 3); }
     if (name === "tyre" && G.mode === "race" && (G.wx || !G.wet)) { const o = G.wx ? ["S", "M", "H", "I", "W"] : ["S", "M", "H"]; G.next = o[(o.indexOf(G.next) + 1) % 3]; radio(G, `Copy, ${TY[G.next].n}s for the stop.`, 2); }
-    if (name === "cam") { G.cam = CAMS[(CAMS.indexOf(G.cam) + 1) % CAMS.length]; if (!window.THREE && G.cam !== "top") G.cam = "top"; G.view = G.cam === "top" ? "2d" : "3d"; syncView(); flash(G, CAM_N[G.cam], "", 1); }
+    if (name === "cam") { G.cam = CAMS[(CAMS.indexOf(G.cam) + 1) % CAMS.length]; if (!window.THREE && G.cam !== "top") G.cam = "top"; G.view = G.cam === "top" ? "2d" : "3d"; syncView(); flash(G, CAM_N[G.cam], "", 1); camCut(); }
     if (name === "mfd") { G.mfdP = (G.mfdP + 1) % MFD_PAGES.length; G.cfg.mfd = true; }
     if (name === "reset" && G.phase === "run" && !G.car.pit) resetCar(G);
     if (name === "limiter" && G.mode === "race") { G.limiter = !G.limiter; flash(G, G.limiter ? "PIT LIMITER ON" : "Limiter off", G.limiter ? "go" : "", 1.2); }
@@ -2579,7 +2588,7 @@
     const race = mode === "race", unit = cfg.units === "mph" ? "MPH" : "KM/H";
     const md = GP.modal(`<div class="pt-wrap${cfg.hud === "classic" ? "" : " hud25"}" id="ptw">
         <canvas id="drv3" class="pt-layer"></canvas><canvas id="drv" class="pt-layer"></canvas>
-        <div class="pt-top"><div class="pt-pr" id="ptPosR"></div><div class="pt-timer" id="ptTimer">0.000</div><div class="pt-sub" id="ptSub"></div><div class="pt-secs" id="ptSecs"></div><div class="pt-delta" id="ptDelta"></div></div><div class="f1-sc" id="ptSC"></div><div class="f1-wx" id="ptWx" hidden></div><div class="pt-stopbox" id="ptStop" hidden></div><div class="pt-gaps" id="ptGaps" hidden></div>
+        <div class="pt-top"><div class="pt-pr" id="ptPosR"></div><div class="pt-timer" id="ptTimer">0.000</div><div class="pt-sub" id="ptSub"></div><div class="pt-last" id="ptLast"></div><div class="pt-secs" id="ptSecs"></div><div class="pt-delta" id="ptDelta"></div></div><div class="f1-sc" id="ptSC"></div><div class="f1-wx" id="ptWx" hidden></div><div class="pt-stopbox" id="ptStop" hidden></div><div class="pt-gaps" id="ptGaps" hidden></div>
         <div class="pt-left" id="ptLeft"></div>
         <canvas id="ptMini" class="pt-mini" ${cfg.minimap ? "" : "hidden"}></canvas>
         <div class="f1-mfd" id="ptMfd" ${cfg.mfd ? "" : "hidden"}></div>
@@ -2606,7 +2615,7 @@
       <div class="pt-meta">${U.esc(opts.driverName || "")} · ${tr.real ? "real layout" : "made-up layout"} · ${what} · ${GP.DIFF[diff].n}${opts.wet ? " · 🌧 Wet" : ""}</div>
       <div class="pt-keys"><span><kbd>W</kbd> throttle</span><span><kbd>S</kbd> brake</span><span><kbd>A</kbd><kbd>D</kbd> steer</span><span><kbd>E</kbd> Straight Line Mode</span>${race ? `<span><kbd>Shift</kbd> Overtake</span><span><kbd>P</kbd> box · <kbd>T</kbd> tyre</span><span><kbd>L</kbd> pit limiter</span>` : ""}<span><kbd>Esc</kbd> pause</span><span><kbd>Q</kbd> radio</span><span><kbd>F</kbd> flashback</span><span><kbd>B</kbd> look back</span><span><kbd>Tab</kbd> car data</span><span><kbd>C</kbd> camera</span><span><kbd>R</kbd> reset</span></div>
       <div class="pt-meta" style="opacity:.8;font-size:12.5px">🎮 Controller works too: stick to steer, triggers for throttle and brake. Assists: ${G.hand} handling · ${G.steerAs ? "steering assist on" : "no steering assist"} · ${G.assist ? (G.assistLow ? "braking assist low" : "braking assist on") : "no braking assist"} · ${cfg.abs ? "ABS on" : "ABS off"} · traction control ${cfg.tc}${G.adapt && G.ai.length ? " · AI adapts to you" : ""}. Change them any time: Esc › 🎮 Assists.</div>
-      <div class="row" style="gap:10px;justify-content:center"><button class="pt-go ghost" data-a="trk:setup">🔧 Car setup</button><button class="pt-go" data-a="trk:begin">Press Space to start</button></div>`);
+      <div class="row" style="gap:10px;justify-content:center"><button class="pt-go ghost" data-a="trk:setup">🔧 Car setup</button><button class="pt-go" data-a="trk:begin">${isTouch() ? "Tap to start" : "Press Space to start"}</button></div>`);
     if (window.THREE && GP.Real && GP.Real.on()) document.getElementById("ptCenter").classList.add("intro");
     if (race) radio(G, "Radio check. Get a clean launch and look after the tyres.", 5);
     let last = performance.now();
@@ -2616,7 +2625,9 @@
       let dt = Math.min(.05, (now - last) / 1000); last = now;
       pollPad(G); if (!G.paused) { tick(G, dt); if (G) rpRecord(G); for (let f = 1; G && f < (G.ff || 1) && G.phase !== "done"; f++) tick(G, dt); }
       if (G.view === "3d") {
-        if (!G.V) { const c3 = document.getElementById("drv3"); G.V = (GP.Real && GP.Real.on() && build3DReal(G, c3)) || build3D(G, c3); if (!G.V) { G.view = "2d"; G.cam = "top"; syncView(); } }
+        // v48: building the 3D circuit can take a few seconds on slower machines; show a card first instead of a frozen screen
+        if (!G.V && !G.vWait) { G.vWait = 1; const w = document.getElementById("ptw"); if (w && !document.getElementById("ptLoad")) w.insertAdjacentHTML("beforeend", `<div class="pt-load" id="ptLoad"><i></i><b>Building the circuit…</b><span>${U.esc((G.tr && G.tr.name) || "")}</span></div>`); }
+        else if (!G.V && G.vWait++ >= 2) { const c3 = document.getElementById("drv3"); G.V = (GP.Real && GP.Real.on() && build3DReal(G, c3)) || build3D(G, c3); if (!G.V) { G.view = "2d"; G.cam = "top"; syncView(); } const L = document.getElementById("ptLoad"); if (L) { L.classList.add("out"); setTimeout(() => L.remove(), 350); } }
         if (G.opts.broadcast && G.mode === "race" && G.V && G.V.P && !G.tv) setTimeout(() => { if (G && !G.tv) tvStart(G); }, 600);
         if (G.show && G.V) showFrame(G, dt);
         if (G.V) { if (G.replay && G.V.P) { replayFrame(G, dt, cv.clientWidth, cv.clientHeight); if (Math.floor(G.clock * 4 + now / 250) % 2 === 0 && !G.replay.photo) { const sc = document.getElementById("rpScrub"); if (sc && document.activeElement !== sc) { sc.value = Math.round(G.replay.i); const tt = document.querySelector(".rp-t"); if (tt) { const mm = x => `${Math.floor(x / 60)}:${String(Math.floor(x % 60)).padStart(2, "0")}`; tt.textContent = `${mm(G.replay.i / 20)} / ${mm((G.rp.frames.length - 1) / 20)}`; } } } }
@@ -2752,6 +2763,7 @@
   }
   GP.on("trk:show", () => G && showEnd(G));
   function tick(G, dt) {
+    if (G.phase === "run") flTick(G); // v48: lap times for the race-wide fastest lap (every sub-step, so they are exact)
     G.clock += dt; if (G.shake > 0) G.shake -= dt;
     // start sequences
     if (G.phase === "count") { G.countT += dt; if (G.countT >= 3) { G.phase = "run"; flash(G, "GO!", "go", 1); } }
@@ -2759,7 +2771,7 @@
     if (G.phase === "prestart") { G.preT += dt; if (G.preT >= 5) { G.phase = "lights"; G.lightT = 0; G.goAt = 5 + .2 + Math.random() * 1.2; } }
     if (G.phase === "lights") {
       G.lightT += dt;
-      if (G.lightT >= G.goAt) { G.phase = "run"; G.held = false; G.goT = G.clock; flash(G, "LIGHTS OUT!", "go", 1.2); }
+      if (G.lightT >= G.goAt) { G.phase = "run"; G.held = false; G.goT = G.clock; G.cheerT = G.clock; flash(G, "LIGHTS OUT!", "go", 1.2); } // v48: the crowd roars at lights out
     }
     const keyNow = () => {
       const k = G.bot ? botKeys(G) : (keys.up || keys.down || keys.left || keys.right || !G.pad) ? keys : G.pad;
@@ -3014,14 +3026,44 @@
   // v47 profiling: the HUD wrote the same text/classes every frame (~41 DOM changes a frame); these only write on a change
   const sT = (e, v) => { v = String(v); if (e && e.textContent !== v) e.textContent = v; }, sC = (e, v) => { if (e && e.className !== v) e.className = v; },
     sSt = (e, k, v) => { v = String(v); if (e && e.style[k] !== v) e.style[k] = v; };
+  // v48 broadcast opener: while you wait on the grid before a race, a TV lower-third cycles through the circuit, the front
+  // of the grid (the camera visits the pole-sitter) and your race. Starting the race (Space / tap) ends it at once.
+  function introTick(G) {
+    const w = document.getElementById("ptw"); if (!w) return; let el = document.getElementById("ptIntro");
+    const on = G.mode === "race" && G.phase === "ready" && G.V && G.V.P && !(G.tv && G.tv.on) && !G.p2 && G.cfg.intro !== false;
+    if (!on) { if (el) { el.remove(); G.introFocus = null; w.classList.remove("intro-on"); } return; }
+    const now = performance.now(); if (!G.introT0) G.introT0 = now; const pg = Math.floor((now - G.introT0) / 4500) % 3;
+    if (el && +el.dataset.pg === pg) return;
+    const isMe = x => x === G.car || x.mine, grid = G.all.filter(x => !x.dnf).slice().sort((a, b) => b.dist - a.dist), me = grid.findIndex(isMe), tr = G.tr;
+    const nm = x => isMe(x) ? (G.opts.driverName || "You") : x.name || x.ab || "", tm = x => isMe(x) ? ((G.opts.look && G.opts.look.name) || "") : x.team || "", colOf = x => isMe(x) ? G.col : x.col;
+    let h = "";
+    if (pg === 0) { const km = tr.len / 1000, cond = [G.wet ? "🌧 Wet" : "☀️ Dry", G.tod === "night" ? "night race" : G.tod === "dusk" ? "dusk" : ""].filter(Boolean).join(" · ");
+      h = `<div class="in-k">CIRCUIT</div><div class="in-t">${U.esc(tr.name || G.opts.title || "Grand Prix")}</div><div class="in-g"><span><b>${km.toFixed(3)}</b> km lap</span><span><b>${G.laps}</b> laps</span><span><b>${(km * G.laps).toFixed(1)}</b> km race</span><span>${cond}</span></div>`; }
+    else if (pg === 1) h = `<div class="in-k">STARTING GRID</div><div class="in-grid">${grid.slice(0, 6).map((x, i) => `<div class="${isMe(x) ? "me" : ""}"><b>${i + 1}</b><i style="background:${colOf(x)}"></i><span>${U.esc(nm(x))}</span><em>${U.esc(tm(x))}</em></div>`).join("")}${me >= 6 ? `<div class="me"><b>${me + 1}</b><i style="background:${G.col}"></i><span>${U.esc(nm(grid[me]))}</span><em>${U.esc(tm(grid[me]))}</em></div>` : ""}</div>`;
+    else h = `<div class="in-k">YOUR RACE</div><div class="in-t">Starting P${me + 1}</div><div class="in-g"><span><b>${TY[G.tyre.c].n}</b> tyres</span><span>${G.opts.formation ? "formation lap first" : "standing start"}</span><span>${U.esc(GP.DIFF[G.diff] ? GP.DIFF[G.diff].n : "")}</span></div>`;
+    if (!el) { el = document.createElement("div"); el.id = "ptIntro"; el.className = "pt-intro"; w.appendChild(el); }
+    w.classList.add("intro-on"); el.dataset.pg = pg; el.innerHTML = `<div class="in-bar"></div><div class="in-body">${h}<div class="in-skip">${isTouch() ? "Tap start to race" : "Space to race"} · intro off in Settings</div></div>`;
+    const pole = grid[0]; G.introFocus = pg === 1 && pole && !isMe(pole) && G.ai ? { a: pole, m: G.V.rivals && G.V.rivals[G.ai.indexOf(pole)] } : null;
+  }
+  // v48: race-wide fastest lap (every car), announced like the TV graphic; your last and best lap under the lap counter
+  function flTick(G) {
+    if (G.mode !== "race" || G.raceT == null || G.phase === "ready") return; const L = G.tr.len, R = G.flRec || (G.flRec = new Map());
+    G.all.forEach(x => { if (x.dnf) return; const lap = Math.floor(x.dist / L), r = R.get(x); if (!r) { R.set(x, { lap, t: G.raceT }); return; }
+      if (lap > r.lap) { const lt = G.raceT - r.t; r.lap = lap; r.t = G.raceT;
+        if (lap >= 2 && lt > 20 && (!G.fl || lt < G.fl.t - 1e-3)) { G.fl = { t: lt, x, lap }; const isMe = x === G.car || x.mine, nm = isMe ? "YOU" : (x.name || x.ab || "").toUpperCase();
+          G.flBanner = { txt: `⏱ FASTEST LAP · ${nm} · ${fmt(lt)}`, until: G.clock + 3.2 }; if (isMe) G.cheerT = G.clock; if (isMe && !G.bot) radio(G, "That's the fastest lap of the race. Purple!", 3); } } });
+  }
   function hud(G) {
     const $ = id => document.getElementById(id); if (!$("ptTimer")) return;
+    introTick(G);
     if (G.p2) hudSplit(G);
     const c = G.car, race = G.mode === "race";
     const h25 = G.cfg.hud !== "classic", lapNo = Math.floor(c.dist / G.tr.len);
     if (race && G._hl !== lapNo) { G._hl = lapNo; G._hls = G.raceT; }
     $("ptTimer").textContent = race ? fmt(h25 ? (G.held ? 0 : G.raceT - (G._hls || 0)) : G.raceT) : G.lapOn ? fmt(G.lapT) : G.phase === "run" ? "OUT LAP" : "0.000";
-    $("ptSub").textContent = race ? `LAP ${Math.max(1, Math.min(G.laps, Math.floor(c.dist / G.tr.len) + 1))} / ${G.laps}${G.pen ? ` · +${G.pen}s PEN` : ""}${G.tl ? ` · TRACK LIMITS ${G.tl}/3` : ""}` : `BEST ${fmt(G.best)} · LAP ${G.mode === "practice" || G.qs ? G.lapsDone.length + (G.lapOn ? 1 : 0) : Math.min(G.lapsDone.length + (G.lapOn ? 1 : 0), G.max) + "/" + G.max}`;
+    { const ll = $("ptLast"); if (ll) { const n = G.lapsDone.length, last = n ? G.lapsDone[n - 1] : null, best = n ? Math.min(...G.lapsDone) : null, fb = G.flBanner && G.flBanner.until > G.clock;
+      sC(ll, "pt-last" + (fb ? " fl" : "")); sT(ll, fb ? G.flBanner.txt : race && last ? `LAST ${fmt(last)} · BEST ${fmt(best)}${G.fl && G.fl.x === c ? " ⏱" : ""}` : ""); } }
+    sT($("ptSub"), race ? `LAP ${Math.max(1, Math.min(G.laps, Math.floor(c.dist / G.tr.len) + 1))} / ${G.laps}${G.pen ? ` · +${G.pen}s PEN` : ""}${G.tl ? ` · TRACK LIMITS ${G.tl}/3` : ""}` : `BEST ${fmt(G.best)} · LAP ${G.mode === "practice" || G.qs ? G.lapsDone.length + (G.lapOn ? 1 : 0) : Math.min(G.lapsDone.length + (G.lapOn ? 1 : 0), G.max) + "/" + G.max}`);
     const se = $("ptSecs"); if (se && (!G.secHud || G.clock - G.secHud > .1)) { G.secHud = G.clock; se.innerHTML = secHtml(G); }
     const gpx = $("ptGaps"); if (gpx) { const S = G.splitGap; if (S && G.clock < S.until) { if (gpx.hidden || gpx.dataset.k !== S.until + "") { gpx.hidden = false; gpx.dataset.k = S.until + "";
         gpx.innerHTML = `<span class="sg-h">S${S.k + 1}</span>${S.ah ? `<div class="sg-a"><b>${U.esc(S.ah.ab)}</b><em>+${S.ah.t.toFixed(1)}</em></div>` : `<div class="sg-a lead"><b>LEADING</b></div>`}${S.bh ? `<div class="sg-b"><b>${U.esc(S.bh.ab)}</b><em>−${S.bh.t.toFixed(1)}</em></div>` : ""}`; } } else if (!gpx.hidden) gpx.hidden = true; }
@@ -3364,7 +3406,7 @@
     if (!lv && F.inY) F.inY = null;
     if (F.give) { if (pos >= F.give.pos) { F.give = null; flash(G, "Place given back", "good", 2); } else if (G.clock > F.give.until) { F.give = null; addPen(G, 5, "Overtaking under yellow flags"); } }
     if (lv === 2 && c.v > G.prof.v[c.idx] * .93 && !F.dyWarn) { F.dyWarn = G.clock; flash(G, "DOUBLE YELLOW: SLOW DOWN", "bad", 2); } else if (lv !== 2) F.dyWarn = 0;
-    F.lv = lv; if (F.lastPos != null && pos < F.lastPos && !c.pit) G.cheerT = G.clock; F.lastPos = pos;
+    F.lv = lv; if (F.lastPos != null && pos < F.lastPos && !c.pit) { G.cheerT = G.clock; if (G.mode === "race" && !(G.toast && G.toast.until > G.clock)) flash(G, `▲ P${pos}`, "good", 1.3); } F.lastPos = pos; // v48: position-gained flash
     // blue flag: a car a lap ahead right behind you on the road
     const blue = G.ai.find(a => !a.pit && !a.dnf && a.dist - c.dist > len * .5 && (((c.dist - a.dist) % len) + len) % len < 60);
     if (blue && !c.pit) { F.blueT = (F.blueT || 0) + h; if (F.blueT > .3 && !F.blueSaid) { F.blueSaid = true; radio(G, `Blue flags. ${blue.ab} is lapping you, let him by.`, 3); } if (F.blueT > 12) { F.blueT = 0; addPen(G, 5, "Ignoring blue flags"); } }

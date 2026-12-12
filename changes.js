@@ -2,8 +2,22 @@
 // the version you last played (kept in your settings, so it works in the Mac app and on the website).
 // To add a version: put it at the top of the list and bump GP.VERSION (and VERSION in bugs.js).
 (() => {
-  GP.VERSION = "47";
+  GP.VERSION = "48";
   const CHANGES = [
+    { v: "48", items: [
+      "Graphics: four real quality levels. Ultra, High, Medium (new: realistic light, lighter shadows, no bloom or speed blur, made for tablets and older laptops) and Low (the classic look). Your old setting carries over.",
+      "Richer race colours in daylight, and a 'Building the circuit' card instead of a frozen screen while a race loads.",
+      "Race intro: a TV-style opener on the grid with the circuit, the starting grid (the camera visits the pole-sitter) and your race. Start the race to skip it, or turn it off in Settings.",
+      "Timing: your last and best lap under the lap counter, a purple FASTEST LAP banner for whoever sets it, and a ▲ flash when you gain a place.",
+      "The crowd roars at lights out and for your fastest lap; changing camera has a quick TV-style cut.",
+      "Car character: chassis now means grip in slow corners and aero means grip in fast ones. High-aero cars are quicker at Silverstone and Suzuka, strong-chassis cars at Monaco. Your team page says what your car is good at.",
+      "Rain spray now appears whenever the track gets wet, including when the weather changes mid-race.",
+      "Football: a formation graphic on the pre-match card, a celebration camera after goals, and comparison bars in the match facts.",
+      "Football keepers react like real keepers: better keepers react faster, and they rush out to close down a one-on-one.",
+      "Football AI changes tactics: a team chasing the game late on pushes forward, a team protecting a lead sits deeper (and the commentary says so).",
+      "Phones: no keyboard list on touch screens, a tidier pre-race card, and 'Tap to start'.",
+      "Smoother HUD again: even fewer screen updates every frame.",
+    ] },
     { v: "47", items: [
       "Cloud saves are safer: a save is uploaded in full before it replaces the old one, and if the upload breaks halfway the game loads your previous cloud save instead of a broken one.",
       "Switching tabs or apps mid-race no longer leaves the throttle or steering stuck on: the race (or match) pauses and the sound goes quiet until you come back.",

@@ -5,29 +5,31 @@
   const X = () => window.THREEX;
   R.on = () => !!(window.THREE && window.THREEX) && (GP.settings().gfx || "ultra") !== "classic";
   R.mode = () => (GP.settings().gfx || "ultra");
+  // v48: four real quality levels. "classic" is the stored key for Low (the low-poly look), so old settings keep working.
+  R.tier = () => ({ ultra: 3, high: 2, medium: 1, classic: 0 })[R.mode()] ?? 3;
 
   // ---------- renderer + post-processing ----------
   R.renderer = (canvas, o = {}) => {
     let renderer;
     try { renderer = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: "high-performance" }); } catch (e) { return null; }
     if (!renderer.capabilities.isWebGL2) { renderer.dispose(); return null; }
-    const GS = GP.settings(), mob = (() => { try { return matchMedia("(pointer: coarse)").matches; } catch (e) { return false; } })(), pr = Math.min(mob ? 1 : R.mode() === "high" ? 1.25 : 1.6, window.devicePixelRatio || 1) * (GS.gfxScale || 1); // (phones and tablets: native pixels only, for speed)
+    const GS = GP.settings(), mob = (() => { try { return matchMedia("(pointer: coarse)").matches; } catch (e) { return false; } })(), pr = Math.min(mob || R.tier() <= 1 ? 1 : R.tier() === 2 ? 1.25 : 1.6, window.devicePixelRatio || 1) * (GS.gfxScale || 1); // (phones and tablets: native pixels only, for speed)
     renderer.setPixelRatio(pr);
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.toneMapping = THREE.ACESFilmicToneMapping; renderer.toneMappingExposure = o.exposure || .8;
-    renderer.shadowMap.enabled = GS.shadows !== false; renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    renderer.shadowMap.enabled = GS.shadows !== false; renderer.shadowMap.type = R.tier() <= 1 ? THREE.PCFShadowMap : THREE.PCFSoftShadowMap; // Medium: plain PCF is cheaper than the soft filter
     const { EffectComposer, RenderPass, UnrealBloomPass, OutputPass, SMAAPass, ShaderPass } = X();
     const composer = new EffectComposer(renderer);
     const rp = new RenderPass(new THREE.Scene(), new THREE.PerspectiveCamera()); composer.addPass(rp);
-    const bloom = new UnrealBloomPass(new THREE.Vector2(256, 256), o.bloom == null ? .25 : o.bloom, .5, o.threshold == null ? .9 : o.threshold); bloom.enabled = GS.bloom !== false; composer.addPass(bloom);
+    const bloom = new UnrealBloomPass(new THREE.Vector2(256, 256), o.bloom == null ? .25 : o.bloom, .5, o.threshold == null ? .9 : o.threshold); bloom.enabled = GS.bloom !== false && R.tier() >= 2; composer.addPass(bloom); // no bloom on Medium
     // speed blur (radial, from the centre) and a soft vignette
     const fx = new ShaderPass({
       uniforms: { tDiffuse: { value: null }, uBlur: { value: 0 }, uVig: { value: o.vignette == null ? .35 : o.vignette }, uSat: { value: o.sat == null ? 1.06 : o.sat }, uCon: { value: o.con == null ? 1.07 : o.con }, uT: { value: 0 }, uCA: { value: GS.blur === false ? 0 : 1 }, uTone: { value: 0 } },
       vertexShader: "varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }",
       fragmentShader: `uniform sampler2D tDiffuse; uniform float uBlur, uVig, uSat, uCon, uT, uCA, uTone; varying vec2 vUv;
         void main(){ vec2 d = vUv - vec2(.5, .55); vec4 c = vec4(0.); float tot = 0.;
-          for (int i = 0; i < 8; i++) { float k = float(i) / 7.; float w = 1. - k * .5; c += texture2D(tDiffuse, vUv - d * uBlur * k * .12) * w; tot += w; }
-          c /= tot; vec2 ca = (vUv - .5) * .0016 * uCA; c.r = mix(c.r, texture2D(tDiffuse, vUv + ca).r, .8); c.b = mix(c.b, texture2D(tDiffuse, vUv - ca).b, .8);
+          if (uBlur < .0005) c = texture2D(tDiffuse, vUv); // v48: no speed blur (menus, cockpit, Medium, setting off) = 1 texture read instead of 8
+          else { for (int i = 0; i < 8; i++) { float k = float(i) / 7.; float w = 1. - k * .5; c += texture2D(tDiffuse, vUv - d * uBlur * k * .12) * w; tot += w; } c /= tot; } vec2 ca = (vUv - .5) * .0016 * uCA; c.r = mix(c.r, texture2D(tDiffuse, vUv + ca).r, .8); c.b = mix(c.b, texture2D(tDiffuse, vUv - ca).b, .8);
           float v = smoothstep(.95, .35, length(vUv - .5)); c.rgb *= mix(1., v, uVig);
           // colour grade (scene-linear, before tone mapping): a touch more saturation and contrast, like a broadcast feed
           float l = dot(c.rgb, vec3(.2126, .7152, .0722)); c.rgb = max(mix(vec3(l), c.rgb, uSat), 0.);
@@ -112,7 +114,7 @@
     const l = new THREE.DirectionalLight(o.color || 0xfff4e5, o.intensity == null ? 2.6 : o.intensity);
     l.position.copy(sun).multiplyScalar(200); l.castShadow = true;
     const s = o.size || 40; Object.assign(l.shadow.camera, { left: -s, right: s, top: s, bottom: -s, near: 1, far: 600 });
-    l.shadow.mapSize.set(o.map || 2048, o.map || 2048); l.shadow.bias = -.0004; l.shadow.normalBias = .02;
+    const mp = o.map || [1024, 1024, 2048, 4096][R.tier()]; l.shadow.mapSize.set(mp, mp); // v48: Ultra gets sharper shadows, Medium cheaper ones l.shadow.bias = -.0004; l.shadow.normalBias = .02;
     scene.add(l, l.target);
     return l;
   };

@@ -24,9 +24,17 @@
         x: 0, y: 0, vx: 0, vy: 0, h: 0, cd: 0, think: Math.random() * .4, dx: 0, dy: 0, tkCd: 0, stun: 0, leg: Math.random() * 6, recv: null, hold: 0, sta: 1, slide: 0 };
     }).filter(Boolean);
   }
+  // v48 game-state tactics (AI-run teams only): chasing the game late on, the whole shape pushes up; protecting a lead, it sits deeper
+  function tacShift(t) {
+    if (S.phase !== "play" || (t === S.mine && !S.auto)) return 0; const min = S.playT / (S.mins * 60) * 90, diff = S.score[t] - S.score[1 - t];
+    const sh = diff < 0 && min > 60 ? (min > 80 ? .09 : .06) : diff > 0 && min > 70 ? -.05 : 0;
+    S.tacSaid = S.tacSaid || {}; const key = t + ":" + Math.sign(sh);
+    if (sh && !S.tacSaid[key]) { S.tacSaid[key] = 1; try { comm(sh > 0 ? `${S.T[t].n} are pushing everyone forward now, chasing the game.` : `${S.T[t].n} are sitting deeper to protect the lead.`); } catch (e) { } }
+    return sh;
+  }
   function basePos(p) {
     const d = dir(p.t), own = ownX(p.t);
-    const depth = p.gk ? .012 : (100 - p.py) / 100 * .5 + .05;
+    const depth = p.gk ? .012 : (100 - p.py) / 100 * .5 + .05 + tacShift(p.t);
     return [own + d * depth * PL, d > 0 ? p.px / 100 * PW : PW - p.px / 100 * PW];
   }
   // stamina: sprinting drains it; a tired player is slower
@@ -191,9 +199,16 @@
     if (S.set === "pen" && S.phase === "set") return [gx + dir(p.t) * .2, gy];
     if (!b.owner && b.kind === "shot" && Math.sign(b.vx) === -dir(p.t) && Math.abs(b.vx) > 4) {
       if (S.penGuess != null) return [gx + dir(p.t) * .3, gy + S.penGuess];
+      // v48: reaction time: a keeper needs a moment to read the shot (0.24 s for a weak keeper down to 0.10 s for an elite one)
+      if (p.rxShot !== S.shot) { p.rxShot = S.shot; p.rxAt = S.time + U.clamp(.24 - ((p.o || 65) - 60) * .0045, .1, .26); }
+      if (S.time < p.rxAt) return [p.x, p.y];
       const ty = b.y + b.vy * (p.x - b.x) / b.vx; return [gx + dir(p.t) * .8, U.clamp(ty, gy - GW / 2 - 1.2, gy + GW / 2 + 1.2)];
     }
     if (!b.owner && hyp(b.x - gx, b.y - gy) < 9 && b.z < 2) return [b.x, b.y];
+    // v48: one-on-one: an attacker clean through inside 18 m with no defender in the shooting lane, so come out and narrow the angle
+    const own = b.owner; if (own && own.t !== p.t && S.phase === "play") { const ox = own.x - gx, oy = own.y - gy, OL = hyp(ox, oy) || 1;
+      if (OL < 18 && OL > 3 && !S.teams[p.t].some(q => { if (q.gk) return false; const qx = q.x - gx, qy = q.y - gy, along = (qx * ox + qy * oy) / OL; return along > .5 && along < OL - .8 && Math.abs(qx * oy - qy * ox) / OL < 2.6; })) {
+        const k1 = Math.min(OL - 1.8, 7.5); p.oneOnOne = S.time; return [gx + ox / OL * k1, gy + oy / OL * k1]; } }
     const dx = b.x - gx, dy = b.y - gy, L = hyp(dx, dy) || 1, k = U.clamp(L * .1, .8, 5.5);
     return [gx + dx / L * k, U.clamp(gy + dy / L * k, gy - GW / 2 + .3, gy + GW / 2 - .3)];
   }
@@ -579,7 +594,10 @@
     const st = S.stats, tot = st.pos[0] + st.pos[1] || 1, pc = t => st.pas[t] ? Math.round(st.pasOk[t] / st.pas[t] * 100) + "%" : "–";
     const rows = [["Possession", Math.round(st.pos[0] / tot * 100) + "%", Math.round(st.pos[1] / tot * 100) + "%"], ["Shots", st.sh[0], st.sh[1]], ["On target", st.ot[0], st.ot[1]], ["xG", st.xg[0].toFixed(2), st.xg[1].toFixed(2)],
       ["Passes", st.pas[0], st.pas[1]], ["Pass accuracy", pc(0), pc(1)], ["Tackles won", st.tkw[0], st.tkw[1]], ["Fouls", st.fo[0], st.fo[1]], ["Offsides", st.off[0], st.off[1]], ["Corners", st.cor[0], st.cor[1]], ["Cards", "🟨".repeat(st.yc[0]) + "🟥".repeat(st.rc[0]) || "0", "🟨".repeat(st.yc[1]) + "🟥".repeat(st.rc[1]) || "0"]];
-    return `<div class="pm-facts"><div class="hd"><span style="background:${S.T[0].kit[0]}"></span><b>MATCH FACTS</b><span style="background:${S.T[1].kit[0]}"></span></div>${rows.map(r => `<div><em>${r[1]}</em><span>${r[0]}</span><em>${r[2]}</em></div>`).join("")}</div>`;
+    // v48: TV-style comparison bar under each stat, in the two kit colours
+    const num = v => { const n = parseFloat(String(v)); return isFinite(n) ? n : null; }, k0 = S.T[0].kit[0], k1 = S.T[1].kit[0] === k0 ? (S.T[1].kit[1] || "#ddd") : S.T[1].kit[0];
+    const bar = r => { const a = num(r[1]), b = num(r[2]); if (a == null || b == null || a + b <= 0) return ""; const pct = Math.round(a / (a + b) * 100); return `<i class="fb-bar" style="--p:${pct}%;--a:${k0};--b:${k1}"></i>`; };
+    return `<div class="pm-facts"><div class="hd"><span style="background:${k0}"></span><b>MATCH FACTS</b><span style="background:${k1}"></span></div>${rows.map(r => `<div><em>${r[1]}</em><span>${r[0]}</span><em>${r[2]}</em>${bar(r)}</div>`).join("")}</div>`;
   }
   function showFacts(title) { centre(`<div class="pt-title" style="font-size:44px">${title} · ${S.score[0]} – ${S.score[1]}</div>${factsTable()}`); setTimeout(() => { if (S && S.phase !== "ft" && S.phase !== "ready") centre(""); }, 3800); }
 
@@ -715,6 +733,10 @@
       else if (u < .72) { camera.fov = 40; camera.position.set(s * (PL / 2 + 7), 4, (lz >= 0 ? -1 : 1) * 15 + lz * .5); camera.lookAt(lx, 1, lz); }
       else { camera.fov = 28; camera.position.set(lx - s * 9, 2.4, lz - (lz >= 0 ? 1 : -1) * 13); camera.lookAt(lx, 1.1, lz); }
       if (V.rpLab) { const lab = u < .38 ? "REPLAY" : u < .72 ? "REPLAY · REVERSE ANGLE" : "REPLAY · CLOSE-UP"; if (V.rpLab.textContent !== lab) V.rpLab.textContent = lab; }
+    } else if (S.phase === "goal" && S.scorer && !(GP.reduceMotion && GP.reduceMotion())) {
+      // v48 celebration camera: a slow, low orbit around the scorer before the replay
+      const sx = S.scorer.x - MID, sz = S.scorer.y - PW / 2, a = (V.celA = (V.celA == null || S.time - (V.celT || 0) > 1 ? Math.atan2(PW / 2 + 30 - sz, 0) : V.celA) + fdt * .35); V.celT = S.time;
+      camera.fov = 34; camera.position.set(sx + Math.cos(a) * 8, 2.4, sz + Math.sin(a) * 8); camera.lookAt(sx, 1.15, sz);
     } else if (S.view === "pro" && S.phase !== "goal") {
       // behind your player, looking the way you attack, leaning a little towards the ball
       const d = dir(S.mine), c0 = S.ctrl, fx = c0 ? c0.x + (bx - c0.x) * .22 : bx, fy = c0 ? c0.y + (by - c0.y) * .22 : by;
@@ -749,12 +771,12 @@
     RR.sky(scene, P.renderer, { night, elev: 36, azim: 210, radius: 850 });
     scene.fog = new THREE.Fog(night ? 0x0b1326 : 0xa9c9e6, 520, 1500);
     scene.add(new THREE.HemisphereLight(night ? 0xc9d8ff : 0xe3f1ff, 0x3d5a2c, night ? .8 : .35));
-    const ultra = RR.mode() !== "high";
+    const ultra = RR.tier() >= 3;
     if (night) {
       // four floodlight banks: one casts the shadows, the rest fill in
       [[-1, -1], [1, -1], [-1, 1], [1, 1]].forEach(([a, c], i) => { const l = new THREE.DirectionalLight(0xfff6e8, i ? .75 : 1.5); l.position.set(a * 70, 60, c * 55); if (!i) { l.castShadow = true; Object.assign(l.shadow.camera, { left: -70, right: 70, top: 50, bottom: -50, near: 1, far: 250 }); l.shadow.mapSize.set(ultra ? 4096 : 2048, ultra ? 4096 : 2048); l.shadow.bias = -.0003; l.shadow.normalBias = .02; } scene.add(l); });
     } else {
-      const sun = RR.sunLight(scene, new THREE.Vector3().setFromSphericalCoords(1, THREE.MathUtils.degToRad(54), THREE.MathUtils.degToRad(210)), { intensity: 2.7, size: 70, map: ultra ? 4096 : 2048 });
+      const sun = RR.sunLight(scene, new THREE.Vector3().setFromSphericalCoords(1, THREE.MathUtils.degToRad(54), THREE.MathUtils.degToRad(210)), { intensity: 2.7, size: 70, map: [1024, 1024, 2048, 4096][RR.tier()] });
       sun.target.position.set(0, 0, 0); sun.shadow.camera.far = 500;
     }
     // the pitch: mown stripes, fine grass and the markings painted into one big texture (20 px per metre)
@@ -1127,10 +1149,17 @@
         <div class="pt-bar"><button data-a="pm:view">C · Camera</button><button data-a="pm:pause">P · Pause</button><button data-a="pm:quit">${U.esc(opts.leaveLabel || "Leave · sim the rest")}</button></div>
       </div>`, "game");
     md.dataset.lock = "1";
+    // v48: formation graphic: both XIs on one pitch in their kit colours (home attacks right)
+    const lumH = h => { const m = /^#?([0-9a-f]{6})$/i.exec(String(h || "")); if (!m) return 0; const n = parseInt(m[1], 16); return ((n >> 16) * .299 + ((n >> 8) & 255) * .587 + (n & 255) * .114) / 255; };
+    const formSvg = () => { const W = 112, H = 190, dot = (p, t) => { const k = S.T[t].kit, X = t === 0 ? p.px / 100 * W : W - p.px / 100 * W, Y = t === 0 ? H - (100 - p.py) / 100 * H / 2 : (100 - p.py) / 100 * H / 2;
+        return `<g><circle cx="${X.toFixed(1)}" cy="${Y.toFixed(1)}" r="6.2" fill="${k[0]}" stroke="${k[1] || "#fff"}" stroke-width="1.3"/><text x="${X.toFixed(1)}" y="${(Y + 2.6).toFixed(1)}" text-anchor="middle" font-size="7" font-weight="700" fill="${lumH(k[0]) > .55 ? "#111" : "#fff"}">${p.num}</text></g>`; };
+      if (!S.teams.every(T => T.every(p => p.px != null && p.py != null))) return "";
+      const ln = 'stroke="rgba(255,255,255,.7)" fill="none"';
+      return `<svg class="pm-form" viewBox="-4 -4 ${W + 8} ${H + 8}" role="img" aria-label="Formations"><rect x="0" y="0" width="${W}" height="${H}" rx="4" fill="#1f6b35" ${ln.replace('fill="none"', "")} stroke-width="1.2"/><line x1="0" y1="${H / 2}" x2="${W}" y2="${H / 2}" ${ln}/><circle cx="${W / 2}" cy="${H / 2}" r="14" ${ln}/><rect x="${W / 2 - 26}" y="0" width="52" height="28" ${ln}/><rect x="${W / 2 - 26}" y="${H - 28}" width="52" height="28" ${ln}/>${S.teams[0].map(p => dot(p, 0)).join("")}${S.teams[1].map(p => dot(p, 1)).join("")}</svg>`; };
     const xi = t => S.teams[t].slice().sort((p, q) => (p.gk ? -1 : q.gk ? 1 : 0) || p.num - q.num).map(p => `<div><b>${p.num}</b><span>${U.esc(p.n)}</span><em>${p.pos}</em></div>`).join("");
     const touch = (() => { try { return matchMedia("(pointer: coarse)").matches; } catch (e) { return false; } })();
     centre(`<div class="pm-intro th-${theme(opts)}"><div class="hd"><span>${U.esc(opts.comp || "Match")}</span><span>${S.night ? "Under the lights" : "Matchday"} · ${S.mins} min · ${(GP.DIFF[opts.diff] || GP.DIFF.normal).n}</span></div>
-      <div class="teams"><div class="col"><div class="nm" style="--k:${opts.home.kit[0]}">${U.esc(opts.home.n)}${S.mine === 0 ? " <small>YOU</small>" : ""}</div>${xi(0)}</div><div class="vs">V</div><div class="col"><div class="nm" style="--k:${opts.away.kit[0]}">${U.esc(opts.away.n)}${S.mine === 1 ? " <small>YOU</small>" : ""}</div>${xi(1)}</div></div>
+      <div class="teams"><div class="col"><div class="nm" style="--k:${opts.home.kit[0]}">${U.esc(opts.home.n)}${S.mine === 0 ? " <small>YOU</small>" : ""}</div>${xi(0)}</div><div class="vs">${formSvg() || "V"}</div><div class="col"><div class="nm" style="--k:${opts.away.kit[0]}">${U.esc(opts.away.n)}${S.mine === 1 ? " <small>YOU</small>" : ""}</div>${xi(1)}</div></div>
       ${touch ? `<div class="keys">Left thumb: move · right side: pass, shoot, cross, through, sprint and switch. Hold Pass or Shoot for more power.</div>` : `<div class="keys"><span><kbd>WASD</kbd> move</span><span><kbd>Space</kbd> pass · tackle (hold = harder)</span><span><kbd>K</kbd> shoot · slide</span><span><kbd>L</kbd> through</span><span><kbd>I</kbd> cross</span><span><kbd>Shift</kbd> sprint</span><span><kbd>C</kbd> camera</span><span>🎮 controller works</span></div>`}
       <button class="pt-go" data-a="pm:begin">${touch ? "Tap to kick off" : "Press Space to kick off"}</button></div>`);
     S.beginLabel = touch ? "Tap to kick off" : "Press Space to kick off";
@@ -1171,5 +1200,5 @@
   GP.on("pm:quit", () => finish(true));
   GP.on("pm:pause", () => press("pause"));
   GP.on("pm:view", () => press("cam"));
-  GP.Play = { match, _test: { state: () => S, update: dt => S && update(dt), begin, press, release, penalty, setPiece, goal } };
+  GP.Play = { match, _test: { state: () => S, update: dt => S && update(dt), begin, press, release, penalty, setPiece, goal, keeper, basePos, tacShift } };
 })();

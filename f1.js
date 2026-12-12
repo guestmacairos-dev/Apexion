@@ -1052,6 +1052,7 @@
         ${row("Flashbacks", "Rewind the last few seconds after a mistake (F, or from the pause menu)", seg("g", "flashback", g.flashback, [[true, "On"], [false, "Off"]]))}</div>
       <div class="card"><h3>HUD &amp; camera</h3>
         ${row("HUD style", "F1 25: timing tower, lap time top right, round dials. Classic: the old layout", seg("g", "hud", g.hud, [["f125", "F1 25"], ["classic", "Classic"]]))}
+        ${row("Race intro", "TV-style opener on the grid: circuit, starting grid, your race. Starting the race skips it", seg("g", "intro", g.intro !== false, [[true, "On"], [false, "Off"]]))}
         ${row("Proximity arrows", "Red arrows when a car is alongside or behind", seg("g", "arrows", g.arrows, [[true, "On"], [false, "Off"]]))}
         ${row("Car data panel", "Tyre temps and wear, energy, damage, pit (Tab)", seg("g", "mfd", g.mfd, [[true, "On"], [false, "Off"]]))}
         ${row("Mini-map", "", seg("g", "minimap", g.minimap, [[true, "On"], [false, "Off"]]))}
@@ -1079,7 +1080,7 @@
         ${row("Pit stop camera", "TV shot of your crew changing the tyres", seg("g", "pitCam", g.pitCam, [[true, "Cinematic"], [false, "Off"]]))}
         ${row("Pit lane", "Manual: drive in yourself, press L for the limiter at the line, stop in your box", seg("g", "pitMode", g.pitMode, [["auto", "Automatic"], ["manual", "Manual"]]))}
         ${row("Track limits", "All four wheels over the white line: a warning, then a 5 s penalty (deleted lap in qualifying)", seg("g", "trackLimits", g.trackLimits, [[true, "On"], [false, "Off"]]))}</div>
-      <div class="card"><h3>Graphics</h3>${row("Quality", "Ultra: realistic light, shadows, reflections. High: the same, easier on the computer. Classic: the low-poly look.", seg("x", "gfx", GP.settings().gfx || "ultra", [["ultra", "Ultra"], ["high", "High"], ["classic", "Classic"]]))}
+      <div class="card"><h3>Graphics</h3>${row("Quality", "Ultra: sharpest shadows, ambient occlusion, pit crews and trackside extras. High: realistic light, soft shadows and bloom. Medium: realistic light, lighter shadows, no bloom or speed blur (best for tablets and older laptops). Low: the classic low-poly look.", seg("x", "gfx", GP.settings().gfx || "ultra", [["ultra", "Ultra"], ["high", "High"], ["medium", "Medium"], ["classic", "Low"]]))}
         ${row("Render scale", "Lower runs faster, higher is sharper", seg("x", "gfxScale", GP.settings().gfxScale || 1, [[.75, "75%"], [1, "100%"], [1.25, "125%"]]))}
         ${row("Shadows", "", seg("x", "shadows", GP.settings().shadows !== false, [[true, "On"], [false, "Off"]]))}
         ${row("Ambient occlusion", "Soft shadows where things meet (Ultra). Turn off if it stutters", seg("x", "ao", GP.settings().ao !== false, [[true, "On"], [false, "Off"]]))}
@@ -1279,7 +1280,10 @@
 
   // ----- your team / your career -----
   PAGES.me = st => (st.mode === "team" ? teamPage(st) : careerPage(st)) + milesCard(st);
-  function carBars(car) { return [["aero", "Aero"], ["power", "Power unit"], ["chassis", "Chassis"], ["rel", "Reliability"]].map(([k, n]) => `<div class="row" style="margin:6px 0"><span style="width:110px" class="muted">${n}</span><div class="grow">${U.bar(car[k] - 50, 50)}</div><b class="num" style="width:34px;text-align:right">${Math.round(car[k])}</b></div>`).join(""); }
+  // v48: what the car's strengths mean when you drive it (aero = fast corners, chassis = slow corners, power = straights)
+  function carCharacter(car) { const k = [["aero", "Strong aero: quickest through fast corners (Silverstone, Suzuka, Spa)"], ["chassis", "Strong chassis: good mechanical grip in slow, twisty corners (Monaco, Hungaroring, Singapore)"], ["power", "Strong power unit: fastest on the straights (Monza, Baku, Las Vegas)"]].sort((x, y) => (car[y[0]] || 0) - (car[x[0]] || 0)), top = car[k[0][0]] || 0, next = car[k[1][0]] || 0;
+    return top - next < 2 ? "A balanced car: no circuit type suits it much better than another." : k[0][1] + "."; }
+  function carBars(car) { return [["aero", "Aero"], ["power", "Power unit"], ["chassis", "Chassis"], ["rel", "Reliability"]].map(([k, n]) => `<div class="row" style="margin:6px 0"><span style="width:110px" class="muted">${n}</span><div class="grow">${U.bar(car[k] - 50, 50)}</div><b class="num" style="width:34px;text-align:right">${Math.round(car[k])}</b></div>`).join("") + `<div class="muted car-char" style="font-size:12.5px;margin-top:6px">${carCharacter(car)}</div>`; }
   function teamPage(st) {
     const t = team(st, st.me.team), ranks = ["aero", "power", "chassis"].map(a => st.teams.slice().sort((x, y) => y.car[a] - x.car[a]).indexOf(t) + 1);
     return `<div class="page-h"><h1>${chip(t)} ${esc(t.n)}</h1><div class="grow"></div><div class="kpi" style="text-align:right"><b>${U.money(t.budget)}</b><span>Budget</span></div></div>
