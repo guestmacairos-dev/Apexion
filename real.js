@@ -924,7 +924,9 @@
     const kitDef = { shirt: kit.shirt, shorts: kit.shorts, socks: kit.socks || kit.shorts, skin: SKIN[h % 5], hair: HAIR[(h >> 2) % 6], boots: ["#111827", "#f8fafc", "#f97316", "#22d3ee", "#facc15"][(h >> 1) % 5], hands: kit.gk ? "#f8fafc" : SKIN[h % 5], ink };
     // the body gets the name and number; the joint pieces don't
     const mat = kitMaterial(Object.assign({}, kitDef, { num: numTex(p.short || "", p.num || "") })), jmat = kitMaterial(Object.assign({}, kitDef, { num: R.blankTex() }));
-    root.traverse(o => { if (o.isMesh) { o.material = /Joints/.test(o.name) ? jmat : mat; o.castShadow = true; o.receiveShadow = true; o.frustumCulled = false; } });
+    const shadowsOn = R.tier() >= 2; // v49: on Medium the players don't cast real-time shadows (they were 1.2M triangles drawn twice); a soft blob instead
+    root.traverse(o => { if (o.isMesh) { o.material = /Joints/.test(o.name) ? jmat : mat; o.castShadow = shadowsOn; o.receiveShadow = true; o.frustumCulled = false; } });
+    if (!shadowsOn) { const bl = new THREE.Mesh(new THREE.PlaneGeometry(1.3, 1.3), new THREE.MeshBasicMaterial({ map: R.blobTex(), transparent: true, depthWrite: false, opacity: .55 })); bl.rotation.x = -Math.PI / 2; bl.position.y = .02; bl.renderOrder = 1; root.add(bl); }
     const s = .96 + (h % 9) * .01; root.scale.setScalar(s);
     const mixer = new THREE.AnimationMixer(root), clip = n => playerGLTF.animations.find(a => a.name === n);
     const act = {}; ["idle", "walk", "run"].forEach(n => { const a = mixer.clipAction(clip(n)); a.play(); a.setEffectiveWeight(n === "idle" ? 1 : 0); act[n] = a; });
@@ -977,7 +979,7 @@
     const w = { idle: THREE.MathUtils.clamp(1 - speed / 1.2, 0, 1), walk: THREE.MathUtils.clamp(speed < 2.8 ? speed / 1.2 : 1 - (speed - 2.8) / 1.4, 0, 1), run: THREE.MathUtils.clamp((speed - 2.8) / 1.4, 0, 1) };
     const sum = w.idle + w.walk + w.run || 1;
     P.act.idle.setEffectiveWeight(w.idle / sum); P.act.walk.setEffectiveWeight(w.walk / sum); P.act.run.setEffectiveWeight(w.run / sum);
-    P.act.walk.timeScale = THREE.MathUtils.clamp(speed / 1.5, .5, 1.8); P.act.run.timeScale = THREE.MathUtils.clamp(speed / 5.6, .7, 1.5);
+    P.act.walk.timeScale = THREE.MathUtils.clamp(speed / 1.5, .5, 1.8); P.act.run.timeScale = THREE.MathUtils.clamp(speed / 5.6, .7, 2.15); // v49: the run cycle keeps up with sprints (up to ~12 m/s) so feet no longer slide; it was capped at 8.4 m/s
     P.mixer.update(dt);
   };
   // get the players ready in the background a moment after the app opens

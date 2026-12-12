@@ -960,3 +960,23 @@ html.reduce-motion .pt-load i{animation:none;border-top-color:rgba(255,255,255,.
   .pt-intro{transform:scale(.72)}
   .pt-wrap.intro-on .f1-radio{opacity:0}
 }
+
+/* v49 weekend transition card (after qualifying) */
+.wk-card{position:fixed;inset:0;z-index:300;display:flex;align-items:center;justify-content:center;background:rgba(3,6,12,.55);animation:wkFade .25s ease-out;cursor:pointer}
+.wk-card.out{opacity:0;transition:opacity .28s}
+.wk-in{width:min(420px,92vw);background:linear-gradient(160deg,#0d1424,#070b14);border-radius:12px;overflow:hidden;color:#eef2f8;box-shadow:0 24px 60px rgba(0,0,0,.5);border-top:4px solid #e10600;padding:16px 18px 12px;animation:inSlide .4s cubic-bezier(.2,.8,.2,1)}
+.wk-k{font-size:10.5px;letter-spacing:.2em;color:#ff4d47;font-weight:700}
+.wk-t{font-size:22px;font-weight:800;text-transform:uppercase;margin:2px 0 10px}
+.wk-g{display:grid;gap:4px}
+.wk-g div{display:grid;grid-template-columns:24px 5px 1fr auto;gap:9px;align-items:center;padding:5px 6px;border-radius:5px;background:rgba(255,255,255,.04);font-size:14px}
+.wk-g div.me{background:rgba(255,255,255,.14)}.wk-g i{height:16px;border-radius:2px}.wk-g span{font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.wk-g em{font-style:normal;opacity:.7;font-variant-numeric:tabular-nums;font-size:12.5px}
+.wk-n{font-size:11px;opacity:.55;margin-top:10px;letter-spacing:.06em;text-transform:uppercase}
+@keyframes wkFade{from{opacity:0}to{opacity:1}}
+
+/* v49: AI team style on the pre-match card */
+.pm-intro .col>.sty{font-size:11px;letter-spacing:.08em;text-transform:uppercase;opacity:.7;margin:-4px 0 6px;border:0}
+
+/* v49 F1 season recap */
+.f1-recap .rc-g{display:grid;grid-template-columns:repeat(auto-fill,minmax(88px,1fr));gap:8px;margin-top:6px}
+.f1-recap .rc-g div{background:rgba(127,127,127,.08);border-radius:8px;padding:6px 8px;display:flex;flex-direction:column}
+.f1-recap .rc-g b{font-size:18px;font-variant-numeric:tabular-nums}.f1-recap .rc-g span{font-size:11px;opacity:.7;text-transform:uppercase;letter-spacing:.05em}

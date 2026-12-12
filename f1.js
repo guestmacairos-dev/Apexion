@@ -720,8 +720,24 @@
     { id: "hist", label: "Save history", ic: "🏆", a: "f1:go", more: 1 }, { id: "boards", label: "Leaderboards", ic: "🏆", a: "f1:go", more: 1 }, { id: "ency", label: "F1 history 1950–" + nowYear(), ic: "📚", a: "f1:go", more: 1 }, { id: "freeroam", label: "Free roam", ic: "🏁", a: "fr:open", more: 1 }
   ];
   let page = "home", sub = {};
+  // v49 weekend transition: after qualifying (driven or simulated), a short broadcast card: front row and your slot.
+  // Closes with a tap, Space or Esc, or by itself after 7 s. Nothing is saved for it.
+  let qPending = null;
+  function qualiCard(st, key) {
+    const w = wk(st), g = key === "sq" ? w.sgrid : w.grid; if (!g || !g.length) return;
+    const r = st.cal[st.round] || {}, mine = g.filter(x => isMine(st, x.d, x.t)), row = x => { const t = team(st, x.t) || {};
+      return `<div class="${isMine(st, x.d, x.t) ? "me" : ""}"><b>${x.pos}</b><i style="background:${t.col || "#888"}"></i><span>${esc(dname(st, x.d))}</span><em>${x.pos === 1 ? (x.time ? fmtLap(x.time) : "POLE") : x.gap != null ? "+" + x.gap.toFixed(3) : ""}</em></div>`; };
+    const old = document.getElementById("wkCard"); if (old) old.remove();
+    const el = document.createElement("div"); el.id = "wkCard"; el.className = "wk-card";
+    el.innerHTML = `<div class="wk-in"><div class="wk-k">${key === "sq" ? "SPRINT QUALIFYING" : "QUALIFYING"} COMPLETE</div><div class="wk-t">${esc(r.gp || "")} ${key === "sq" ? "Sprint" : "Grand Prix"}</div>
+      <div class="wk-g">${g.slice(0, 3).map(row).join("")}${mine.filter(x => x.pos > 3).map(row).join("")}</div><div class="wk-n">Next: ${key === "sq" ? "the Sprint" : "race day"} · tap to continue</div></div>`;
+    const close = () => { el.classList.add("out"); setTimeout(() => el.remove(), 300); document.removeEventListener("keydown", kd, true); };
+    const kd = e => { if (["Space", "Escape", "Enter"].includes(e.code)) { e.preventDefault(); close(); } };
+    el.addEventListener("click", close); document.addEventListener("keydown", kd, true); document.body.appendChild(el); setTimeout(() => el.isConnected && close(), 7000);
+  }
   function render() {
     const st = S(); if (!st) return;
+    if (qPending) { const k = qPending; qPending = null; setTimeout(() => { try { qualiCard(st, k); } catch (e) { } }, 60); }
     const r = st.cal[st.round];
     const title = st.mode === "team" ? `${tname(st, st.me.team)} · Team principal` : `${dname(st, st.me.driver)} · Driver career`;
     const right = st.round < st.cal.length ? `<button class="btn pri" data-a="f1:go" data-id="race">🏁 ${esc(r.gp)} GP</button>` : `<button class="btn pri" data-a="f1:endseason">End of season ›</button>`;
@@ -853,7 +869,7 @@
     const g = qualifyKO(st, R, Object.fromEntries(Object.entries(drove).map(([k, v]) => [k, v])));
     const grid = g.map(x => ({ d: x.d, t: x.t, pos: x.pos, time: x.time, gap: x.gap, drove: x.drove, seg: x.seg }));
     if (key === "sq") w.sgrid = grid; else w.grid = grid;
-    w.sess[key] = { done: 1 }; w.i++;
+    w.sess[key] = { done: 1 }; w.i++; qPending = key;
     return grid;
   }
   // ----- one-shot qualifying: a single flying lap in each of Q1, Q2 and Q3, and each lap only counts in its own part -----
@@ -882,7 +898,7 @@
       const all = q3.map(x => Object.assign({}, x, { seg: 3 })).concat(q2.slice(10).map(x => Object.assign({}, x, { seg: 2 })), q1.slice(c1).map(x => Object.assign({}, x, { seg: 1 })));
       all.forEach((x, i) => { x.pos = i + 1; x.gap = x.time - all[0].time; });
       if (k === "sq") w.sgrid = all; else w.grid = all;
-      w.sess[k] = { done: 1 }; w.i++; delete w.os[k];
+      w.sess[k] = { done: 1 }; w.i++; delete w.os[k]; qPending = k;
       return { seg, res, done: all };
     }
     return { seg, res };
@@ -1137,8 +1153,7 @@
     const st = S(), w = st.weekend;
     const R = makeRace(st, st.round, { setup: w.setup });
     w.grid = qualify(st, R, w.drove).map(g => ({ d: g.d, t: g.t, pos: g.pos, time: g.time, gap: g.gap, drove: g.drove }));
-    w.stage = "quali"; save(); render();
-    const p = w.grid[0]; GP.toast(`Pole: ${dname(st, p.d)}`);
+    w.stage = "quali"; qPending = "q"; save(); render();
   });
   function prepRace(st, sprint) {
     const w = wk(st), R = makeRace(st, st.round, { setup: w.setup });
@@ -1581,13 +1596,26 @@
     const sd = standings(st), champ = sd.ds[0], cons = sd.ts[0];
     const mine = st.mode === "driver" ? sd.ds.findIndex(x => x.id === st.me.driver) + 1 : sd.ts.findIndex(x => x.id === st.me.team) + 1;
     const year = st.year;
+    const recap = seasonRecap(st); // v49: your season in numbers (read before the calendar rolls over)
     endSeason(st); GP.autosave(true);
-    GP.modal(`<h2>🏆 ${year} season review</h2><div class="grid2" style="margin:12px 0"><div class="card"><h3>Drivers' champion</h3><b style="font-size:18px">${esc(st.history[st.history.length - 1].dn)}</b><div class="muted">${champ.pts} points</div></div>
+    GP.modal(`<h2>🏆 ${year} season review</h2>${recap}<div class="grid2" style="margin:12px 0"><div class="card"><h3>Drivers' champion</h3><b style="font-size:18px">${esc(st.history[st.history.length - 1].dn)}</b><div class="muted">${champ.pts} points</div></div>
       <div class="card"><h3>Constructors' champion</h3><b style="font-size:18px">${esc(st.history[st.history.length - 1].tn)}</b><div class="muted">${cons.pts} points</div></div></div>
       <p>You finished <b>${U.ord(mine)}</b> in the ${st.mode === "driver" ? "drivers'" : "constructors'"} championship.</p>
       ${st.mode === "team" && team(st, st.me.team).d.length < 2 ? `<p class="warn">You have ${team(st, st.me.team).d.length} driver${team(st, st.me.team).d.length === 1 ? "" : "s"} under contract. Sign drivers in the Driver market before the first race.</p>` : ""}
       <div class="row" style="justify-content:flex-end"><button class="btn pri" data-a="f1:newseason">On to ${st.year} ›</button></div>`);
   });
+  // v49: season recap for your driver(s): wins, podiums, poles, points finishes, best result, average grid and finish,
+  // places gained, retirements, and the teammate head-to-head. Read-only: built from the races already stored.
+  function seasonRecap(st) {
+    const ids = myCars(st).filter(Boolean); if (!ids.length) return "";
+    const line = id => { const rs = st.cal.map(r => r.res && r.res.order.find(x => x.d === id)).filter(Boolean); if (!rs.length) return "";
+      const fin = rs.filter(x => !x.dnf), avg = a => a.length ? (a.reduce((m, v) => m + v, 0) / a.length).toFixed(1) : "–", gained = fin.reduce((m, x) => m + ((x.grid || x.pos) - x.pos), 0);
+      const t = teamOf(st, id), mate = t ? t.d.find(d => d !== id) : null, h = mateH2H(st, id, mate), best = fin.length ? Math.min(...fin.map(x => x.pos)) : null;
+      const cell = (n, l) => `<div><b>${n}</b><span>${l}</span></div>`;
+      return `<div class="card f1-recap"><h3>${esc(dname(st, id))}</h3><div class="rc-g">${cell(st.pts.d[id] || 0, "points")}${cell(fin.filter(x => x.pos === 1).length, "wins")}${cell(fin.filter(x => x.pos <= 3).length, "podiums")}${cell(rs.filter(x => x.grid === 1).length, "poles")}${cell(fin.filter(x => x.pos <= 10).length + "/" + rs.length, "in the points")}${cell(best ? "P" + best : "–", "best finish")}${cell(avg(rs.map(x => x.grid || 0).filter(Boolean)), "avg grid")}${cell(avg(fin.map(x => x.pos)), "avg finish")}${cell((gained >= 0 ? "+" : "") + gained, "places gained")}${cell(rs.length - fin.length, "retirements")}</div>
+        ${mate ? `<div class="muted" style="margin-top:6px">Vs ${esc(dname(st, mate))}: <b>${h.q[0]}–${h.q[1]}</b> qualifying · <b>${h.r[0]}–${h.r[1]}</b> races</div>` : ""}</div>`; };
+    return `<div class="${ids.length > 1 ? "grid2" : ""}" style="margin:10px 0">${ids.map(line).join("")}</div>`;
+  }
   GP.on("f1:newseason", () => { GP.close(); page = S().mode === "team" && team(S(), S().me.team).d.length < 2 ? "drivers" : "home"; render(); });
 
   // ---------- new game wizard ----------

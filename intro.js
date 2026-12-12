@@ -4,7 +4,11 @@
 (() => {
   const U = GP.U, esc = U.esc;
   // phones and tablets start on High graphics (Ultra is a lot for a phone); they can change it in Settings
-  try { const st = GP.settings(); if (matchMedia("(pointer: coarse)").matches) { document.documentElement.classList.add("touchdev"); if (!st.gfx) { st.gfx = "high"; GP.saveSettings(); } } } catch (e) { }
+  // v49: first-run graphics default. Phones/tablets (iPads included) and low-power computers (4 cores or fewer, or 4 GB or
+  // less) start on Medium; powerful computers keep Ultra. Anyone who already has a setting keeps it.
+  try { const st = GP.settings(), touch = matchMedia("(pointer: coarse)").matches; if (touch) document.documentElement.classList.add("touchdev");
+    const low = (navigator.hardwareConcurrency || 8) <= 4 || (navigator.deviceMemory || 8) <= 4;
+    if (!st.gfx && (touch || low)) { st.gfx = "medium"; GP.saveSettings(); } } catch (e) { }
   const touch = () => { try { return matchMedia("(pointer: coarse)").matches; } catch (e) { return false; } };
   const SLIDES = () => [
     { k: "welcome", col: "#e10600", ico: "🏁", t: "Welcome to Formula Corsaro", s: "An F1 game you play in your browser or on your Mac: build a career, race real circuits, run a team.",

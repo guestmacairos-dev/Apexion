@@ -2,8 +2,23 @@
 // the version you last played (kept in your settings, so it works in the Mac app and on the website).
 // To add a version: put it at the top of the list and bump GP.VERSION (and VERSION in bugs.js).
 (() => {
-  GP.VERSION = "48";
+  GP.VERSION = "49";
   const CHANGES = [
+    { v: "49", items: [
+      "Team radio: your engineer now tells you when the tyres reach half life and when they go past the cliff, whether you're catching the car ahead or losing ground, and when your rival is right there. Never more than one of these every 30 seconds.",
+      "Different start lines depending on where you start, and more ways to celebrate a fastest lap.",
+      "Rival cars move like real cars: they dive under braking, squat on the power and roll through corners.",
+      "AI drivers differ: quicker drivers make fewer mistakes and defend more, slower ones make more mistakes. The overall amount stays the same.",
+      "After qualifying, a broadcast card shows the front row and your grid slot. Tap or press Space to carry on.",
+      "F1 season review: your season in numbers (points, wins, podiums, poles, average grid and finish, places gained, retirements) and your record against your teammate.",
+      "Football: players' running animation keeps up with sprints, so no more sliding feet.",
+      "Football: passes are less accurate under pressure, at full speed and for through balls, like in a real match.",
+      "Football: keepers can now spill a hard shot, so watch for the rebound.",
+      "Football: AI teams have a style. Stronger sides play on the front foot, weaker ones sit in a low block. It's shown on the pre-match card.",
+      "Football squad page: an assists column, and ▲▼ next to each player's rating showing how much he developed over the summer.",
+      "Medium graphics are lighter: trackside scenery and footballers no longer cast real-time shadows on Medium (footballers get a soft shadow instead). New phones and tablets now start on Medium.",
+      "Updates arrive straight away: the website now tells your browser to fetch new files after an update.",
+    ] },
     { v: "48", items: [
       "Graphics: four real quality levels. Ultra, High, Medium (new: realistic light, lighter shadows, no bloom or speed blur, made for tablets and older laptops) and Low (the classic look). Your old setting carries over.",
       "Richer race colours in daylight, and a 'Building the circuit' card instead of a frozen screen while a race loads.",

@@ -25,8 +25,18 @@
     }).filter(Boolean);
   }
   // v48 game-state tactics (AI-run teams only): chasing the game late on, the whole shape pushes up; protecting a lead, it sits deeper
+  // v49 team style (AI-run teams): from the XI's average rating against the opponent's. Stronger sides play on the front
+  // foot (higher line, more runs in behind), weaker ones sit in a low block and pick their moments. Your own team is yours.
+  function styleOf(t) {
+    if (!S.style) { const avg = T => T.reduce((a, p) => a + (p.o || 65), 0) / Math.max(1, T.length), a0 = avg(S.teams[0]), a1 = avg(S.teams[1]);
+      S.style = [a0 - a1, a1 - a0].map(df => df >= 3 ? { k: "front", n: "On the front foot", line: .035, runs: 1.3 } : df <= -3 ? { k: "block", n: "Low block, counter-attacks", line: -.035, runs: .75 } : { k: "bal", n: "Balanced", line: 0, runs: 1 }); }
+    return (t === S.mine && !S.auto) ? { k: "you", line: 0, runs: 1 } : S.style[t];
+  }
   function tacShift(t) {
-    if (S.phase !== "play" || (t === S.mine && !S.auto)) return 0; const min = S.playT / (S.mins * 60) * 90, diff = S.score[t] - S.score[1 - t];
+    if (S.phase !== "play" || (t === S.mine && !S.auto)) return 0;
+    return styleOf(t).line + tacGame(t);
+  }
+  function tacGame(t) { const min = S.playT / (S.mins * 60) * 90, diff = S.score[t] - S.score[1 - t];
     const sh = diff < 0 && min > 60 ? (min > 80 ? .09 : .06) : diff > 0 && min > 70 ? -.05 : 0;
     S.tacSaid = S.tacSaid || {}; const key = t + ":" + Math.sign(sh);
     if (sh && !S.tacSaid[key]) { S.tacSaid[key] = 1; try { comm(sh > 0 ? `${S.T[t].n} are pushing everyone forward now, chasing the game.` : `${S.T[t].n} are sitting deeper to protect the lead.`); } catch (e) { } }
@@ -92,7 +102,9 @@
     tx = U.clamp(tx, 1, PL - 1); ty = U.clamp(ty, 1, PW - 1);
     const dist = hyp(tx - b.x, ty - b.y), lofted = loft || dist > 32 || setKind === "corner" || setKind === "gk";
     const cross = lofted && inBox(tx, ty, 1 - p.t);
-    let ang = Math.atan2(ty - b.y, tx - b.x) + U.gauss() * ((100 - p.o) * .0011 + .008) * (lofted ? 1.6 : 1);
+    // v49: accuracy also depends on pressure (an opponent within 2.5 m), how fast the passer is running, and through balls
+    const [, pd] = nearestTo(S.teams[1 - p.t], p.x, p.y), press = pd < 2.5 ? 1 + (2.5 - pd) / 2.5 * .8 : 1, run = 1 + Math.min(1, hyp(p.vx, p.vy) / 8) * .35;
+    let ang = Math.atan2(ty - b.y, tx - b.x) + U.gauss() * ((100 - p.o) * .0011 + .008) * (lofted ? 1.6 : 1) * press * run * (through ? 1.2 : 1);
     let v, vz = 0;
     let g = 9.81;
     if (lofted) { const T = U.clamp(dist / 17, .9, 2.4), zEnd = cross ? 1.9 : .3; g = cross ? 9.3 : 8.5; v = (Math.exp(AIRK * dist) - 1) / (AIRK * T); vz = (zEnd + .5 * g * T * T) / T; }
@@ -171,7 +183,7 @@
     // attackers time runs in behind the line: they start onside and go when the man on the ball can see them
     if (poss && live && o && o !== p && isAtt(p.pos)) {
       const ln = S.line[p.t];
-      if (!(p.runT > S.time) && S.time > (p.runCd || 0) && p.x * d <= ln - .3 && (o.x - ownX(p.t)) * d > 30 && Math.random() < .012 * (p.o / 75)) { p.runT = S.time + 2.4 + Math.random(); p.runY = U.clamp(p.y + (PW / 2 - p.y) * .35 + rnd(-6, 6), 6, PW - 6); p.runCd = S.time + 4 + Math.random() * 4; }
+      if (!(p.runT > S.time) && S.time > (p.runCd || 0) && p.x * d <= ln - .3 && (o.x - ownX(p.t)) * d > 30 && Math.random() < .012 * (p.o / 75) * styleOf(p.t).runs) { p.runT = S.time + 2.4 + Math.random(); p.runY = U.clamp(p.y + (PW / 2 - p.y) * .35 + rnd(-6, 6), 6, PW - 6); p.runCd = S.time + 4 + Math.random() * 4; }
       if (p.runT > S.time) { const gl = goalX(p.t); x = (Math.min(ln + 10, gl * d - 4)) * d; y = p.runY; p.hurry = true; }
     } else if (p.runT > S.time && (!poss || o === p)) p.runT = 0;
     // midfielders show for the ball: an angle to either side of the man on it
@@ -461,7 +473,9 @@
       k.dive = 1;
       if (Math.random() < pSave) {
         if (S.shot && S.shot.t !== t && !S.shot.on) { S.shot.on = true; S.stats.ot[S.shot.t]++; }
-        if (spd < 21 && dy < 1) { give(k); toast(`Saved! ${k.short} holds it`); comm(`Comfortable for ${k.short}.`); }
+        // v49: a keeper can spill a hard shot he gets his body behind: a rebound in front of goal (more likely for faster shots and weaker keepers)
+        if (spd < 21 && dy < 1 && b.kind === "shot" && Math.random() < U.clamp((spd - 13) * .025 - ((k.o || 65) - 70) * .004, 0, .22)) { b.vx = dir(t) * rnd(2, 4); b.vy = rnd(-2.5, 2.5); b.vz = rnd(.2, .8); b.last = k; b.kind = "parry"; b.cv = 0; S.spills = (S.spills || 0) + 1; toast(`${k.short} spills it!`); comm(`${k.short} can't hold it! It's loose in the box!`); }
+        else if (spd < 21 && dy < 1) { give(k); toast(`Saved! ${k.short} holds it`); comm(`Comfortable for ${k.short}.`); }
         else { b.vx = -b.vx * .3 + dir(t) * 2; b.vy = rnd(-7, 7); b.vz = rnd(1.5, 4); b.last = k; b.kind = "parry"; b.cv = 0; toast(`Great save by ${k.short}!`); comm(`What a save from ${k.short}!`); }
         k.cd = .6; sfx("kick", .6); sfx("ooh", 1); S.penGuess = null;
       } else k.cd = .8;
@@ -1159,7 +1173,7 @@
     const xi = t => S.teams[t].slice().sort((p, q) => (p.gk ? -1 : q.gk ? 1 : 0) || p.num - q.num).map(p => `<div><b>${p.num}</b><span>${U.esc(p.n)}</span><em>${p.pos}</em></div>`).join("");
     const touch = (() => { try { return matchMedia("(pointer: coarse)").matches; } catch (e) { return false; } })();
     centre(`<div class="pm-intro th-${theme(opts)}"><div class="hd"><span>${U.esc(opts.comp || "Match")}</span><span>${S.night ? "Under the lights" : "Matchday"} · ${S.mins} min · ${(GP.DIFF[opts.diff] || GP.DIFF.normal).n}</span></div>
-      <div class="teams"><div class="col"><div class="nm" style="--k:${opts.home.kit[0]}">${U.esc(opts.home.n)}${S.mine === 0 ? " <small>YOU</small>" : ""}</div>${xi(0)}</div><div class="vs">${formSvg() || "V"}</div><div class="col"><div class="nm" style="--k:${opts.away.kit[0]}">${U.esc(opts.away.n)}${S.mine === 1 ? " <small>YOU</small>" : ""}</div>${xi(1)}</div></div>
+      <div class="teams"><div class="col"><div class="nm" style="--k:${opts.home.kit[0]}">${U.esc(opts.home.n)}${S.mine === 0 ? " <small>YOU</small>" : ""}</div>${S.mine !== 0 ? `<div class="sty">${styleOf(0).n}</div>` : ""}${xi(0)}</div><div class="vs">${formSvg() || "V"}</div><div class="col"><div class="nm" style="--k:${opts.away.kit[0]}">${U.esc(opts.away.n)}${S.mine === 1 ? " <small>YOU</small>" : ""}</div>${S.mine !== 1 ? `<div class="sty">${styleOf(1).n}</div>` : ""}${xi(1)}</div></div>
       ${touch ? `<div class="keys">Left thumb: move · right side: pass, shoot, cross, through, sprint and switch. Hold Pass or Shoot for more power.</div>` : `<div class="keys"><span><kbd>WASD</kbd> move</span><span><kbd>Space</kbd> pass · tackle (hold = harder)</span><span><kbd>K</kbd> shoot · slide</span><span><kbd>L</kbd> through</span><span><kbd>I</kbd> cross</span><span><kbd>Shift</kbd> sprint</span><span><kbd>C</kbd> camera</span><span>🎮 controller works</span></div>`}
       <button class="pt-go" data-a="pm:begin">${touch ? "Tap to kick off" : "Press Space to kick off"}</button></div>`);
     S.beginLabel = touch ? "Tap to kick off" : "Press Space to kick off";
@@ -1200,5 +1214,5 @@
   GP.on("pm:quit", () => finish(true));
   GP.on("pm:pause", () => press("pause"));
   GP.on("pm:view", () => press("cam"));
-  GP.Play = { match, _test: { state: () => S, update: dt => S && update(dt), begin, press, release, penalty, setPiece, goal, keeper, basePos, tacShift } };
+  GP.Play = { match, _test: { state: () => S, update: dt => S && update(dt), begin, press, release, penalty, setPiece, goal, keeper, basePos, tacShift, styleOf } };
 })();

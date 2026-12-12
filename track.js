@@ -389,6 +389,10 @@
   // v47 AI strategy: each car has its own tyre-wear threshold (some stop early, some stretch it),
   // takes a cheap stop under the safety car, and covers an undercut by the car just ahead.
   // The old rules (worn tyres, wrong tyres for the weather, broken front wing) still apply.
+  // v49: drivers differ. Skill is where a driver's pace ranks in this field (0 slowest, 1 fastest). Quicker drivers make
+  // fewer mistakes and defend more often; the field-wide averages stay as before (the multipliers average to 1).
+  const aiSkill = (G, a) => { if (a.skN == null) { const L = G.ai.slice().sort((x, y) => (y.k0 || y.k || 1) - (x.k0 || x.k || 1)), n = Math.max(1, L.length - 1); L.forEach((x, i) => { x.skN = L.length > 1 ? 1 - i / n : .5; }); } return a.skN; };
+  const aiMistakeP = (G, a, L) => (.025 + (110 - L) / 110 * .09) * (1.5 - aiSkill(G, a));
   const aiPitW = a => { if (a.pitW == null) { let h = 7; String(a.d || a.team || a.boxI || "").split("").forEach(ch => h = (h * 31 + ch.charCodeAt(0)) % 9973); a.pitW = .62 + ((h * .6180339) % 1) * .2; } return a.pitW; };
   const aiPitWhy = (G, a) => {
     if (aiWrongTyre(a)) return "tyre"; if (a.fwOff != null) return "wing";
@@ -950,12 +954,12 @@
     // mistakes: now and then a driver runs a corner a bit wide or locks up (more often the lower the AI level)
     if (!form && G.phase === "run") {
       const L = G.aiLevel != null ? G.aiLevel : 85, lapN = Math.floor(a.dist / tr.len);
-      if (a.mLap !== lapN) { a.mLap = lapN; a.mAt = Math.random() < .025 + (110 - L) / 110 * .09 ? tr.len * Math.random() : -1; }
+      if (a.mLap !== lapN) { a.mLap = lapN; a.mAt = Math.random() < aiMistakeP(G, a, L) ? tr.len * Math.random() : -1; }
       const sNow = ((a.dist % tr.len) + tr.len) % tr.len;
       if (a.mAt >= 0 && sNow > a.mAt && sNow < a.mAt + 60 && a.v > 25) { target *= .82; a.laneT = U.clamp(a.lane + (a.lane >= 0 ? 2 : -2), -HW + 1.5, HW - 1.5); a.mistake = G.clock; }
       // defending: when a car closes in behind on a straight, cover the inside once (one move only)
       let chase = null, cg = 1e9; G.all.forEach(o => { if (o === a || o.pit) return; const g = a.dist - o.dist; if (g > 0 && g < 16 && o.v > a.v + 1 && g < cg) { cg = g; chase = o; } });
-      if (chase && L > 40 && (a.defT || -9) < G.clock - 6 && tr.zones[idx] && Math.random() < .02 + L / 110 * .05) { a.defT = G.clock; a.laneT = U.clamp(LAT(chase), -2.6, 2.6) - (a.rlk || 0) * rlAt(tr, a.dist); a.passT = 2.5; }
+      if (chase && L > 40 && (a.defT || -9) < G.clock - 6 && tr.zones[idx] && Math.random() < (.02 + L / 110 * .05) * (.6 + .8 * aiSkill(G, a))) { a.defT = G.clock; a.laneT = U.clamp(LAT(chase), -2.6, 2.6) - (a.rlk || 0) * rlAt(tr, a.dist); a.passT = 2.5; }
     }
     // the tow: close behind another car on a straight you're a bit quicker (the slipstream), which sets up a pass
     if (!form && G.phase === "run" && !G.sc) { let tow = 1e9; G.all.forEach(o => { if (o === a || o.pit) return; const g = o.dist - a.dist; if (g > 4 && g < 40 && Math.abs(LAT(o) - myLat) < 3) tow = Math.min(tow, g); });
@@ -1981,6 +1985,8 @@
     const sparks = new THREE.Points(spG, new THREE.PointsMaterial({ color: 0xffb347, size: .09, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false })); sparks.frustumCulled = false; scene.add(sparks);
     const smokeT = tex(64, 64, (c) => { const g2 = c.createRadialGradient(32, 32, 2, 32, 32, 32); g2.addColorStop(0, "rgba(230,230,230,.8)"); g2.addColorStop(1, "rgba(230,230,230,0)"); c.fillStyle = g2; c.fillRect(0, 0, 64, 64); }); smokeT.magFilter = THREE.LinearFilter; smokeT.minFilter = THREE.LinearFilter;
     const smoke = [...Array(28)].map(() => { const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: smokeT, transparent: true, opacity: 0, depthWrite: false, color: G.wet ? 0xdce4ec : 0xeeeeee })); s.visible = false; scene.add(s); return { s, life: 0, vx: 0, vz: 0 }; });
+    // v49: on Medium, trackside scenery drawn as instanced meshes (trees, tyre walls, stands) stops casting real-time shadows; cars keep theirs
+    if (RR.tier() <= 1) scene.traverse(o => { if (o.isInstancedMesh && o.castShadow) o.castShadow = false; });
     return { real: true, P, renderer: P.renderer, scene, camera, skyObj: sky.skyObj, clouds: sky.clouds, envTick: ENVB.tick, swheel, car, ghost, rivals, rl, cols, rain, cockpit, wheel, sun, lamps, crowd, sparks, spPos, spVel, spLife, smoke, slotG, crews: {}, boxTeam, garCrew, pose: poseReal, extra: extraReal, wxR: G.wx ? { road, rubM, hemi, storm, sunI: sun.intensity, hemiI: hemi.intensity, fogC: scene.fog.color.clone(), fogN: scene.fog.near, fogF: scene.fog.far, gain: sky.skyObj && sky.skyObj.material.uniforms && sky.skyObj.material.uniforms.uGain ? sky.skyObj.material.uniforms.uGain.value : null, rs: 0 } : null, Y: HF ? HF.Y : null, scCar, flare, flareDir: sky.sun.clone().normalize(), windU, p2mesh };
   }
   const X_merge = list => window.THREEX.mergeGeometries(list.map(g => g.index ? g.toNonIndexed() : g));
@@ -2001,6 +2007,16 @@
       w.hub.scale.y = flat ? .84 : 1; });
     const kb = (S.kb[0] + S.kb[1] + S.kb[2] + S.kb[3]) / 4;
     u.body.position.y = S.h + kb * .6; u.body.rotation.z = S.p; u.body.rotation.x = S.r + (S.kb[0] + S.kb[2] - S.kb[1] - S.kb[3]) * .25;
+  }
+  // v49: rival cars get the same sprung body as yours (dive under braking, squat on the power, roll in corners), driven by
+  // how they actually brake, accelerate and turn. Only cars within 160 m, so it costs almost nothing.
+  function rivalSusp(V, G, dt) {
+    if (!V.rivals || !(dt > 0)) return; const c = G.car;
+    G.ai.forEach((a, i) => { const m = V.rivals[i], u = m && m.userData; if (!u || !u.body || !m.visible || Math.hypot(a.x - c.x, a.y - c.y) > 160) return;
+      const R = a._sp || (a._sp = { v: a.v, h: a.h, p: 0, r: 0 }); let dh = a.h - R.h; while (dh > Math.PI) dh -= 2 * Math.PI; while (dh < -Math.PI) dh += 2 * Math.PI;
+      const ax = U.clamp((a.v - R.v) / dt, -60, 30), ay = U.clamp(a.v * dh / dt, -60, 60); R.v = a.v; R.h = a.h;
+      const k = Math.min(1, dt * 8); R.p += (U.clamp(ax * .00085, -.04, .022) - R.p) * k; R.r += (U.clamp(-ay * .00055, -.03, .03) - R.r) * k;
+      u.body.rotation.z = R.p; u.body.rotation.x = R.r; u.body.position.y = -.014 * Math.min(1, (a.v / 85) ** 2); });
   }
   // parts that break off become debris: they fly, bounce, slide and stay on the track
   function detach(V, G, obj) {
@@ -2099,7 +2115,7 @@
         if (!k && L.was && G.clock - L.was < 3) k = "g"; if (k === "y" || k === "r") L.was = G.clock;
         if (k !== L.k) { L.k = k; L.m.color.setHex(k === "r" ? 0xff1a12 : k === "y" ? 0xffd21a : k === "g" ? 0x18e05a : 0x0b0c0e); } });
       if (MF && G.mode === "race") MF.forEach(F => { const on = !!(G.red || S || yellowAt(G, F.d + 120)); F.m.visible = on; if (on) F.m.rotation.y = Math.sin(G.clock * 9 + F.d) * .5; }); }
-    V.debris = V.debris || []; if (!c.pit) suspend(V, G, dt); syncDamage(V, G); stepDebris(V, dt);
+    V.debris = V.debris || []; if (!c.pit) suspend(V, G, dt); rivalSusp(V, G, dt); syncDamage(V, G); stepDebris(V, dt);
     if (G.hit && G.hit.t !== V.hitT) { V.hitT = G.hit.t; shards(V, G, G.hit.k); }
     V.garCrew.forEach((m, i) => GP.Real.crewPose(m, m.idle, dt));
     V.crowd.userData.uni.uT.value = G.clock; V.crowd.userData.uni.uAmp.value = G.phase === "done" ? .25 : .03;
@@ -2617,7 +2633,10 @@
       <div class="pt-meta" style="opacity:.8;font-size:12.5px">🎮 Controller works too: stick to steer, triggers for throttle and brake. Assists: ${G.hand} handling · ${G.steerAs ? "steering assist on" : "no steering assist"} · ${G.assist ? (G.assistLow ? "braking assist low" : "braking assist on") : "no braking assist"} · ${cfg.abs ? "ABS on" : "ABS off"} · traction control ${cfg.tc}${G.adapt && G.ai.length ? " · AI adapts to you" : ""}. Change them any time: Esc › 🎮 Assists.</div>
       <div class="row" style="gap:10px;justify-content:center"><button class="pt-go ghost" data-a="trk:setup">🔧 Car setup</button><button class="pt-go" data-a="trk:begin">${isTouch() ? "Tap to start" : "Press Space to start"}</button></div>`);
     if (window.THREE && GP.Real && GP.Real.on()) document.getElementById("ptCenter").classList.add("intro");
-    if (race) radio(G, "Radio check. Get a clean launch and look after the tyres.", 5);
+    if (race) { const gp = myGrid + 1, L = gp === 1 ? ["Radio check. Pole position: all eyes on you. Clean launch, protect the inside into turn one.", "Radio check. Front of the grid. Just a clean start, the rest takes care of itself."]
+      : gp <= 5 ? [`Radio check. P${gp}, good spot. Watch the cars around you into turn one.`, "Radio check. Get a clean launch and look after the tyres."]
+      : [`Radio check. P${gp}. Places are there to be gained at the start, but keep the front wing on.`, "Radio check. Get a clean launch, stay out of trouble on lap one."];
+      radio(G, (opts.wet ? "It's wet out there. " : "") + L[Math.floor(Math.random() * L.length)], 5); } // v49: start line depends on where you start
     let last = performance.now();
     const loop = now => {
       if (!G) return;
@@ -2762,8 +2781,29 @@
     if (G.endHtml) centerCard(G.endHtml);
   }
   GP.on("trk:show", () => G && showEnd(G));
+  // v49 radio director: a few relevant updates, never chatty. At most one director message every 30 s, never over
+  // another message, each kind only when it's news (tyre milestones once per set, gap trends every few laps, rival close by).
+  function rdTick(G) {
+    if (G.mode !== "race" || (G.bot && !G.rdTest) || G.p2 || (G.tv && G.tv.on) || (G.cfg && G.cfg.radio === false)) return;
+    const R = G.rd || (G.rd = { next: 15, last: -99, set: 0, lapSeen: 0, gapAt: null, rivT: -99 }); if (G.clock < R.next) return; R.next = G.clock + 1;
+    if (G.radioMsg && G.radioMsg.until > G.clock - 2) return; if (G.clock - R.last < 30 || G.car.pit) return;
+    const say = (txt, secs) => { R.last = G.clock; radio(G, txt, secs || 4); }, c = G.car, L = G.tr.len, lap = Math.floor(c.dist / L), w = G.tyre.w || 0;
+    if (R.set !== G.stops) { R.set = G.stops; R.half = R.cliff = false; }
+    const left = G.laps - lap - 1;
+    if (!R.cliff && w > .72 && left >= 2) { R.cliff = R.half = true; say(`Tyres are past the cliff now, ${Math.round(w * 100)}% worn. They'll keep dropping off. ${G.stops < 2 ? "Box when you're ready, press P." : "Manage them to the end."}`, 5); return; }
+    if (!R.half && w > .5 && left >= 3) { R.half = true; say(`Tyres at half life. ${w > .5 && left > 8 ? "Still a long way to go, look after them." : "Pace is fine, keep it tidy."}`); return; }
+    // gap trend to the car ahead, measured lap to lap
+    const order = G.all.filter(x => !x.dnf).sort((a, b) => b.dist - a.dist), me = order.indexOf(c), ah = me > 0 ? order[me - 1] : null, lapT = G.lapsDone.length ? G.lapsDone[G.lapsDone.length - 1] : 90;
+    if (ah && lap > R.lapSeen) { const gap = (ah.dist - c.dist) / L * lapT; if (R.gapAt && R.gapAt.who === ah && lap - R.gapAt.lap >= 3 && gap < 12) { const per = (R.gapAt.gap - gap) / (lap - R.gapAt.lap), nm = ah.name || ah.ab;
+        if (per > .12) { say(`You're catching ${nm}, ${per.toFixed(1)} a lap. Gap is ${gap.toFixed(1)}.`); R.gapAt = { who: ah, gap, lap }; R.lapSeen = lap; return; }
+        if (per < -.15) { say(`${nm} is pulling away, ${(-per).toFixed(1)} a lap. ${w > .6 ? "Your tyres are older." : "See if there's more in the last sector."}`); R.gapAt = { who: ah, gap, lap }; R.lapSeen = lap; return; } }
+      if (!R.gapAt || R.gapAt.who !== ah || lap - R.gapAt.lap >= 3) R.gapAt = { who: ah, gap, lap }; R.lapSeen = lap; }
+    // your rival right there
+    const P = GP.Profile && GP.Profile.get && GP.Profile.get(), rv = P && P.rival && G.ai.find(x => x.d === P.rival && !x.dnf);
+    if (rv && G.clock - R.rivT > 240) { const dd = rv.dist - c.dist; if (Math.abs(dd) < 60 && Math.abs(dd) > 8) { R.rivT = G.clock; say(dd > 0 ? `That's ${rv.name || rv.ab} right ahead. Your rival. Go get him.` : `${rv.name || rv.ab} is right behind you. Don't let your rival through.`); } }
+  }
   function tick(G, dt) {
-    if (G.phase === "run") flTick(G); // v48: lap times for the race-wide fastest lap (every sub-step, so they are exact)
+    if (G.phase === "run") { flTick(G); rdTick(G); } // v48: lap times for the race-wide fastest lap (every sub-step, so they are exact)
     G.clock += dt; if (G.shake > 0) G.shake -= dt;
     // start sequences
     if (G.phase === "count") { G.countT += dt; if (G.countT >= 3) { G.phase = "run"; flash(G, "GO!", "go", 1); } }
@@ -3051,7 +3091,7 @@
     G.all.forEach(x => { if (x.dnf) return; const lap = Math.floor(x.dist / L), r = R.get(x); if (!r) { R.set(x, { lap, t: G.raceT }); return; }
       if (lap > r.lap) { const lt = G.raceT - r.t; r.lap = lap; r.t = G.raceT;
         if (lap >= 2 && lt > 20 && (!G.fl || lt < G.fl.t - 1e-3)) { G.fl = { t: lt, x, lap }; const isMe = x === G.car || x.mine, nm = isMe ? "YOU" : (x.name || x.ab || "").toUpperCase();
-          G.flBanner = { txt: `⏱ FASTEST LAP · ${nm} · ${fmt(lt)}`, until: G.clock + 3.2 }; if (isMe) G.cheerT = G.clock; if (isMe && !G.bot) radio(G, "That's the fastest lap of the race. Purple!", 3); } } });
+          G.flBanner = { txt: `⏱ FASTEST LAP · ${nm} · ${fmt(lt)}`, until: G.clock + 3.2 }; if (isMe) G.cheerT = G.clock; if (isMe && !G.bot) radio(G, ["That's the fastest lap of the race. Purple!", "Fastest lap! Great job, keep that pace.", `Purple lap, ${fmt(lt)}. That's the fastest of the race.`][Math.floor(Math.random() * 3)], 3); } } });
   }
   function hud(G) {
     const $ = id => document.getElementById(id); if (!$("ptTimer")) return;
@@ -3873,5 +3913,5 @@
   GP.Track_sayTest = name => { if (NV && NB()) { const v = NV.find(x => x.name === name) || NV[0]; NB().postMessage({ type: "say", text: spoken("Radio check. Gap to Verstappen is 1.4s, push now. Box, box, box.", "eng"), voice: v.id, rate: 1.04, pitch: 1, vol: 1, radio: 1, tag: "test" }); return; } try { speechSynthesis.cancel(); const v = voices().find(x => x.name === name) || voices()[0]; const u = new SpeechSynthesisUtterance(spoken("Radio check. Gap to the car ahead is 1.4s, push now. Box, box, box.", "eng")); if (v) { u.voice = v; u.lang = v.lang; } speechSynthesis.speak(u); } catch (e) {} };
   // a screenshot of the race as it is now (for bug reports); "" when there is no race on screen
   const grab = () => new Promise(res => { if (!G || !G.V) return res(""); G.grabCb = res; setTimeout(() => { if (G && G.grabCb === res) { G.grabCb = null; res(""); } }, 900); });
-  GP.Track = { adaptN, grab, get, at, drawMap, drive, bestLap, carModel, zonesOf, cfgDefaults: CFG_DEF, _test: { lineTick, aiPitWhy, rc: { aiCrashOut, redFlag, addYellow, yellowAt }, pitK: () => ({ PIT, PIT_L, PIT_EXIT_LAT, BOX_LAT, GAR_FRONT, HW, pitS, pitLat, BOX0, BOX_GAP }), pitSet, pitFit, atSmooth, step, newCar, nearest, latMax, fia, incident, telView, state: () => G, tick: (dt) => { if (G) { tick(G, dt); if (G) rpRecord(G); } } } };
+  GP.Track = { adaptN, grab, get, at, drawMap, drive, bestLap, carModel, zonesOf, cfgDefaults: CFG_DEF, _test: { lineTick, aiPitWhy, aiSkill, aiMistakeP, rc: { aiCrashOut, redFlag, addYellow, yellowAt }, pitK: () => ({ PIT, PIT_L, PIT_EXIT_LAT, BOX_LAT, GAR_FRONT, HW, pitS, pitLat, BOX0, BOX_GAP }), pitSet, pitFit, atSmooth, step, newCar, nearest, latMax, fia, incident, telView, state: () => G, tick: (dt) => { if (G) { tick(G, dt); if (G) rpRecord(G); } } } };
 })();
