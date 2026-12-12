@@ -331,6 +331,23 @@
     }));
     return { r, rnd, rain, ref, cars, setup: (opts && opts.setup) || {}, lap: 0, diff: _diff, aiOff: aiOffOf(st), neutral: neutralOf(st) };
   }
+  // career milestones (v47): the firsts and round numbers of your driver (driver career) or your team (team
+  // principal), kept in st.miles (older saves simply start an empty list), announced in the news and on your page
+  const MILE_STARTS = [1, 50, 100, 150, 200, 250, 300], MILE_WINS = [1, 5, 10, 25, 50, 100], MILE_PODS = [1, 10, 25, 50, 100];
+  function addMile(st, k, txt) { st.miles = st.miles || []; if (st.miles.some(m => m.k === k)) return; st.miles.push({ k, y: st.year, r: st.round + 1, gp: st.cal[st.round] ? st.cal[st.round].gp : "", txt }); news(st, "⭐ Milestone: " + txt); }
+  function milestones(st, out, R) {
+    const who = st.mode === "driver" ? [st.me.driver] : (team(st, st.me.team) || { d: [] }).d;
+    out.filter(x => who.includes(x.d)).forEach(x => {
+      const d = st.drv[x.d]; if (!d) return; const name = dname(st, x.d), pre = st.mode === "driver" ? "" : name + ": ";
+      if (MILE_STARTS.includes(d.st.st)) addMile(st, `${x.d}:st${d.st.st}`, d.st.st === 1 ? `${pre}first Grand Prix start` : `${pre}${d.st.st} Grand Prix starts`);
+      if (x.pts > 0 && d.st.pts === x.pts) addMile(st, `${x.d}:pts`, `${pre}first points (${U.ord(x.pos)} in the ${st.cal[R.rnd].gp} GP)`);
+      if (!x.dnf && x.pos <= 3 && MILE_PODS.includes(d.st.pod)) addMile(st, `${x.d}:pod${d.st.pod}`, d.st.pod === 1 ? `${pre}first podium (${st.cal[R.rnd].gp} GP)` : `${pre}${d.st.pod} podiums`);
+      if (!x.dnf && x.pos === 1 && MILE_WINS.includes(d.st.w)) addMile(st, `${x.d}:w${d.st.w}`, d.st.w === 1 ? `${pre}first Grand Prix win (${st.cal[R.rnd].gp} GP)!` : `${pre}${d.st.w} Grand Prix wins`);
+      if (R.poleD === x.d && d.st.pole === 1) addMile(st, `${x.d}:pole1`, `${pre}first pole position`);
+    });
+    if (st.mode === "team") { const tp = out.filter(x => x.t === st.me.team); if (tp.some(x => x.pos === 1 && !x.dnf)) addMile(st, "team:w1", "the team's first win under you"); if (tp.filter(x => x.pos <= 3 && !x.dnf).length >= 2) addMile(st, "team:1-2", "a double podium for the team"); }
+  }
+  const milesCard = st => { const m = (st.miles || []).slice().reverse(); return `<div class="card"><h3>⭐ Milestones</h3>${m.length ? `<div class="miles">${m.slice(0, 12).map(x => `<div class="mile"><b>${esc(x.txt)}</b><span>${x.y} · round ${x.r}${x.gp ? " · " + esc(x.gp) : ""}</span></div>`).join("")}</div>${m.length > 12 ? `<div class="dim" style="font-size:12px">+ ${m.length - 12} more</div>` : ""}` : `<p class="muted">Your firsts and big numbers land here: first points, podium, win, pole, 50 starts…</p>`}</div>`; };
   function isMine(st, did, tid) { return st.mode === "driver" ? st.me.driver === did : st.me.team === tid; }
   const rainingAt = (R, lap) => R.rain && lap >= R.rain.from && lap < R.rain.from + R.rain.len;
   function pace(R, c, wet, quali) { // lower is faster; ~0.1 s per rating point (qualifying is all about Pace)
@@ -467,6 +484,7 @@
       st.pts.d[x.d] = (st.pts.d[x.d] || 0) + x.pts; st.pts.t[x.t] = (st.pts.t[x.t] || 0) + x.pts;
       d.st.st++; d.st.pts += x.pts; if (x.pos === 1 && !x.dnf) d.st.w++; if (x.pos <= 3 && !x.dnf) d.st.pod++;
     });
+    milestones(st, out, R);
     const ch = rateRace(st, out, R);
     rr.res.rt = {}; Object.keys(ch).forEach(id => { if (isMine(st, id, (out.find(x => x.d === id) || {}).t)) rr.res.rt[id] = ch[id]; });
     if (R.poleD && st.drv[R.poleD]) st.drv[R.poleD].st.pole++;
@@ -597,6 +615,8 @@
     const sd = standings(st);
     const champ = sd.ds[0], cons = sd.ts[0];
     if (champ && st.drv[champ.id]) st.drv[champ.id].st.t++;
+    if (champ && (st.mode === "driver" ? champ.id === st.me.driver : (team(st, st.me.team) || { d: [] }).d.includes(champ.id))) { st.round = Math.max(0, st.cal.length - 1); addMile(st, `title:${st.year}`, `${st.mode === "driver" ? "" : dname(st, champ.id) + ": "}${st.year} World Champion!`); st.round = st.cal.length; }
+    if (cons && st.mode === "team" && cons.id === st.me.team) addMile(st, `ctitle:${st.year}`, `${st.year} Constructors' Champions!`);
     const mine = st.mode === "driver" ? sd.ds.findIndex(x => x.id === st.me.driver) + 1 : sd.ts.findIndex(x => x.id === st.me.team) + 1;
     st.history.push({ y: st.year, d: champ && champ.id, dn: champ && dname(st, champ.id), dp: champ && champ.pts, t: cons && cons.id, tn: cons && tname(st, cons.id), tp: cons && cons.pts, mine,
       wins: st.cal.map(r => r.res ? { gp: r.gp, d: dname(st, r.res.order[0].d) } : null).filter(Boolean) });
@@ -1258,7 +1278,7 @@
   GP.on("f1:livedone", () => { cancelAnimationFrame(live.raf); clearTimeout(live.timer); const st = S(), R = live.R, rnd = R.sprint ? st.round : st.round - 1; live = null; GP.close(); afterRace(st, R, rnd); });
 
   // ----- your team / your career -----
-  PAGES.me = st => st.mode === "team" ? teamPage(st) : careerPage(st);
+  PAGES.me = st => (st.mode === "team" ? teamPage(st) : careerPage(st)) + milesCard(st);
   function carBars(car) { return [["aero", "Aero"], ["power", "Power unit"], ["chassis", "Chassis"], ["rel", "Reliability"]].map(([k, n]) => `<div class="row" style="margin:6px 0"><span style="width:110px" class="muted">${n}</span><div class="grow">${U.bar(car[k] - 50, 50)}</div><b class="num" style="width:34px;text-align:right">${Math.round(car[k])}</b></div>`).join(""); }
   function teamPage(st) {
     const t = team(st, st.me.team), ranks = ["aero", "power", "chassis"].map(a => st.teams.slice().sort((x, y) => y.car[a] - x.car[a]).indexOf(t) + 1);

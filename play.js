@@ -683,7 +683,7 @@
   function render3D(V, W, H) {
     const { renderer, camera } = V, rp = S.phase === "replay" && S.rp;
     const fr = rp ? rp.f[Math.min(rp.f.length - 1, Math.floor(rp.t * 30))] : null;
-    if (!V.P) { renderer.setSize(W, H, false); camera.aspect = W / H; }
+    if (!V.P) { const pr = renderer.getPixelRatio(); if (V.rsW !== W || V.rsH !== H || V.rsP !== pr) { V.rsW = W; V.rsH = H; V.rsP = pr; renderer.setSize(W, H, false); } camera.aspect = W / H; } // v47: resize only on a change
     const now = performance.now(), fdt = Math.min(.05, (now - (V.lastT || now)) / 1000); V.lastT = now;
     S.everyone.forEach((p, i) => {
       const m = V.meshes[i];
@@ -736,9 +736,9 @@
       if (c && !fr && S.phase !== "ft" && S.phase !== "ready") {
         const v = new THREE.Vector3(c.x - MID, S.view === "pro" ? 2 : 2.55, c.y - PW / 2).project(camera);
         tag.style.display = v.z < 1 ? "block" : "none"; tag.style.left = ((v.x + 1) / 2 * W) + "px"; tag.style.top = ((1 - v.y) / 2 * H) + "px";
-        tag.querySelector("b").textContent = c.short; const si = tag.querySelector(".st i"); si.style.width = Math.round(c.sta * 100) + "%"; si.style.background = c.sta > .45 ? "#4ade80" : "#f59e0b";
+        { const tb = tag.querySelector("b"); if (tb.textContent !== c.short) tb.textContent = c.short; } const si = tag.querySelector(".st i"); si.style.width = Math.round(c.sta * 100) + "%"; si.style.background = c.sta > .45 ? "#4ade80" : "#f59e0b";
         const pw = tag.querySelector(".pw"), chg = S.charge != null ? S.charge : S.pc; pw.style.display = chg != null ? "block" : "none"; if (chg != null) { pw.firstChild.style.width = (chg * 100) + "%"; pw.firstChild.style.background = S.charge != null ? "" : "#38bdf8"; }
-      } else tag.style.display = "none";
+      } else if (tag.style.display !== "none") tag.style.display = "none";
     }
   }
   // ---------- Ultra graphics: a real stadium, motion-captured players, sun or floodlights ----------
@@ -928,10 +928,12 @@
   // ---------- sound ----------
   // crowd sound, all made from filtered noise: a murmur that rises as attacks build, a roar for goals, an "ooh" for near misses,
   // whistles at the other lot's fouls, and chants (clap clap, clap-clap-clap) when it's calm
+  const VOLM = () => (GP.vol ? GP.vol("match") : 1); // Settings › volume
+  window.addEventListener("gp:volume", () => { if (S && S.au && !S.muted) S.au.out.gain.value = .5 * VOLM(); });
   function audioOn() {
     if (S.au || S.muted) return;
     try {
-      const ac = new (window.AudioContext || window.webkitAudioContext)(), out = ac.createGain(); out.gain.value = .5; out.connect(ac.destination);
+      const ac = new (window.AudioContext || window.webkitAudioContext)(), out = ac.createGain(); out.gain.value = .5 * VOLM(); out.connect(ac.destination);
       const buf = ac.createBuffer(1, ac.sampleRate * 2, ac.sampleRate), d = buf.getChannelData(0); for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
       const band = (f, q, g0, rate) => { const src = ac.createBufferSource(); src.buffer = buf; src.loop = true; src.playbackRate.value = rate || 1; const bp = ac.createBiquadFilter(); bp.type = "bandpass"; bp.frequency.value = f; bp.Q.value = q; const g = ac.createGain(); g.gain.value = g0; src.connect(bp); bp.connect(g); g.connect(out); src.start(); return { g, bp }; };
       const bed = band(650, .6, .05), bed2 = band(320, .8, .03, .93), roar = band(950, .45, 0, 1.07), chant = band(480, 3, 0, .97), clap = band(2200, .9, 0, 1.13), whis = band(3300, 6, 0);
@@ -971,7 +973,7 @@
     if (!$("pmClock")) return;
     // the clock: 45:00 / 90:00 stop and the added time shows beside them
     const dm = dispMin(), base = S.half === 1 ? 45 : 90, over = dm >= base && S.phase !== "ft" && S.phase !== "ht", mm = Math.min(dm, base);
-    $("pmClock").textContent = S.phase === "ft" ? "FT" : S.phase === "ht" ? "HT" : String(Math.floor(mm)).padStart(2, "0") + ":" + String(Math.floor((mm % 1) * 60)).padStart(2, "0");
+    { const ck = $("pmClock"), cv = S.phase === "ft" ? "FT" : S.phase === "ht" ? "HT" : String(Math.floor(mm)).padStart(2, "0") + ":" + String(Math.floor((mm % 1) * 60)).padStart(2, "0"); if (ck.textContent !== cv) ck.textContent = cv; }
     const ad = $("pmAdd"), addN = S.add[S.half - 1], showAdd = S.phase !== "ft" && S.phase !== "ht" && dm >= base - 1;
     if (ad) { const txt = showAdd ? `+${addN}` : ""; if (ad.dataset.t !== txt) { ad.dataset.t = txt; ad.textContent = txt; ad.className = "add" + (txt ? " show" : ""); if (txt && !S.boardShown) { S.boardShown = S.half; l3(`<div class="brd"><small>ADDED TIME</small><b>${addN}</b><small>minutes</small></div>`, 3.5, "board"); } } }
     if (over && ad) ad.title = "";
@@ -979,9 +981,9 @@
     if (se.dataset.s !== sc) { se.dataset.s = sc; se.innerHTML = `<span>${S.score[0]}</span><em></em><span>${S.score[1]}</span>`; se.classList.remove("bump"); void se.offsetWidth; if (sc !== "0-0") se.classList.add("bump"); }
     $("pmRed0").innerHTML = "<i></i>".repeat(S.stats.rc[0]); $("pmRed1").innerHTML = "<i></i>".repeat(S.stats.rc[1]);
     const c = S.ctrl, b = S.ball;
-    $("pmWho").innerHTML = c ? `<span class="num">${c.num}</span>${U.esc(c.n)} <span style="opacity:.7">${c.pos} · ${Math.round(c.o)}</span>${S.phase === "kick" && S.setTeam === S.mine ? ` · <b>${S.inp === "pad" ? "A" : S.touch ? "Pass" : "Space"}</b> to kick off` : S.phase === "set" && S.setTeam === S.mine && b.owner === c ? S.set === "pen" ? " · aim, then hold shoot" : " · pass, cross or shoot" : ""}` : "";
-    const t = $("pmToast"); if (S.flash) { t.textContent = S.flash.txt; t.className = "pt-toast show " + S.flash.cls; } else t.className = "pt-toast";
-    const cp = $("pmCap"); if (S.cap && S.cap.until > S.time) { if (cp.dataset.t !== S.cap.txt) { cp.innerHTML = `<b>🎙</b> ${U.esc(S.cap.txt)}`; cp.dataset.t = S.cap.txt; } cp.className = "pm-cap show"; } else cp.className = "pm-cap";
+    { const wh = $("pmWho"), wv = c ? `<span class="num">${c.num}</span>${U.esc(c.n)} <span style="opacity:.7">${c.pos} · ${Math.round(c.o)}</span>${S.phase === "kick" && S.setTeam === S.mine ? ` · <b>${S.inp === "pad" ? "A" : S.touch ? "Pass" : "Space"}</b> to kick off` : S.phase === "set" && S.setTeam === S.mine && b.owner === c ? S.set === "pen" ? " · aim, then hold shoot" : " · pass, cross or shoot" : ""}` : ""; if (wh._h !== wv) { wh._h = wv; wh.innerHTML = wv; } } // v47: write only on change
+    const t = $("pmToast"), tc = S.flash ? "pt-toast show " + S.flash.cls : "pt-toast"; if (S.flash && t.textContent !== S.flash.txt) t.textContent = S.flash.txt; if (t.className !== tc) t.className = tc;
+    const cp = $("pmCap"); if (S.cap && S.cap.until > S.time) { if (cp.dataset.t !== S.cap.txt) { cp.innerHTML = `<b>🎙</b> ${U.esc(S.cap.txt)}`; cp.dataset.t = S.cap.txt; } if (cp.className !== "pm-cap show") cp.className = "pm-cap show"; } else if (cp.className !== "pm-cap") cp.className = "pm-cap";
     const l = $("pmL3"); if (l && S.l3 && S.time > S.l3.until) { l.className = "pm-l3"; S.l3 = null; }
     legend(); radar($("pmRadar"));
   }
@@ -1069,12 +1071,23 @@
     const k = KEY[e.code]; if (k) { keys[k] = true; e.preventDefault(); }
     if (e.repeat) return;
     if (S.phase === "ready" && (e.code === "Space" || e.code === "Enter")) { e.preventDefault(); press("start"); return; }
-    if (e.code === "KeyM") { S.muted = !S.muted; if (S.au) S.au.out.gain.value = S.muted ? 0 : .5; return; }
+    if (e.code === "KeyM") { S.muted = !S.muted; if (S.au) S.au.out.gain.value = S.muted ? 0 : .5 * VOLM(); return; }
     if (KEYACT[e.code]) { e.preventDefault(); press(KEYACT[e.code]); }
   });
   document.addEventListener("keyup", e => {
     if (!S) return; const k = KEY[e.code]; if (k) { keys[k] = false; e.preventDefault(); }
     if (KEYACT[e.code]) release(KEYACT[e.code]);
+  });
+  // focus lost (alt-tab, another tab): the key-up never arrives, so let go of every key; hidden tab: pause + silence
+  const releaseKeys = () => { Object.keys(keys).forEach(k => keys[k] = false); if (S) { S.tj = null; S.charge = null; } };
+  window.addEventListener("blur", releaseKeys);
+  document.addEventListener("visibilitychange", () => {
+    if (!S) return;
+    if (document.hidden) {
+      releaseKeys();
+      if (!S.paused && !["ready", "ft", "replay"].includes(S.phase)) press("pause");
+      if (S.au && S.au.ac.state === "running") S.au.ac.suspend().catch(() => {});
+    } else if (S.au && S.au.ac.state === "suspended") S.au.ac.resume().catch(() => {});
   });
   // controller, FC layout on an Xbox pad: A pass/tackle, B shoot/slide, X cross, Y through, LB switch, RB finesse, RT sprint, LT jockey, R3 skill, Menu pause, View camera
   const PADMAP = { 0: "pass", 1: "shoot", 2: "lob", 3: "through", 4: "switch", 5: "finesse", 11: "skill", 9: "pause", 8: "cam" };
@@ -1120,6 +1133,7 @@
       <div class="teams"><div class="col"><div class="nm" style="--k:${opts.home.kit[0]}">${U.esc(opts.home.n)}${S.mine === 0 ? " <small>YOU</small>" : ""}</div>${xi(0)}</div><div class="vs">V</div><div class="col"><div class="nm" style="--k:${opts.away.kit[0]}">${U.esc(opts.away.n)}${S.mine === 1 ? " <small>YOU</small>" : ""}</div>${xi(1)}</div></div>
       ${touch ? `<div class="keys">Left thumb: move · right side: pass, shoot, cross, through, sprint and switch. Hold Pass or Shoot for more power.</div>` : `<div class="keys"><span><kbd>WASD</kbd> move</span><span><kbd>Space</kbd> pass · tackle (hold = harder)</span><span><kbd>K</kbd> shoot · slide</span><span><kbd>L</kbd> through</span><span><kbd>I</kbd> cross</span><span><kbd>Shift</kbd> sprint</span><span><kbd>C</kbd> camera</span><span>🎮 controller works</span></div>`}
       <button class="pt-go" data-a="pm:begin">${touch ? "Tap to kick off" : "Press Space to kick off"}</button></div>`);
+    S.beginLabel = touch ? "Tap to kick off" : "Press Space to kick off";
     if (touch) touchControls();
     let last = performance.now();
     const loop = now => {
@@ -1129,9 +1143,10 @@
       while (dt > 0) { const h = Math.min(dt, 1 / 90); dt -= h; update(h); }
       if (!S.V2d && !S.V) {
         const real = GP.Real && GP.Real.on();
-        if (real && !GP.Real.playerReady() && !S.noReal) { if (!S.waitGLB) { S.waitGLB = true; GP.Real.loadPlayer().then(g => { if (S && !g) S.noReal = true; }); } }
+        if (real && !GP.Real.playerReady() && !S.noReal) { if (!S.waitGLB) { S.waitGLB = true; S.waitT0 = now; GP.Real.loadPlayer().then(g => { if (S && !g) S.noReal = true; }); } if (now - S.waitT0 > 25000) S.noReal = true; /* too slow: use the simpler players rather than wait forever */ }
         else { const c3 = $("pm3"); S.V = (real && !S.noReal && build3DReal(c3)) || build3D(c3); if (!S.V) S.V2d = true; }
       }
+      { const bt = document.querySelector('[data-a="pm:begin"]'); if (bt) { const busy = loadingPlayers(); if (bt.disabled !== busy) { bt.disabled = busy; bt.textContent = busy ? "Loading players…" : S.beginLabel; } } }
       if (S.V) { render3D(S.V, cv.clientWidth, cv.clientHeight); cv.getContext("2d").clearRect(0, 0, cv.width, cv.height); } else if (!S.waitGLB || S.noReal) draw2D(cv);
       hud(); raf = requestAnimationFrame(loop);
     };
@@ -1142,7 +1157,8 @@
   const lgShort = o => String(o.comp || "").toUpperCase().slice(0, 22);
   const abbr = n => n.replace(/^(FC|AFC|AC|AS|SS|SSC|RC|RCD|CF|SL|SC|VfB|VfL|TSG|1\.)\s+/i, "").slice(0, 3).toUpperCase();
   function txtOn(hex) { const v = parseInt((hex || "#000").slice(1), 16), r = v >> 16, g = v >> 8 & 255, b = v & 255; return r * .3 + g * .59 + b * .11 > 150 ? "#0b1220" : "#fff"; }
-  function begin() { if (!S || S.phase !== "ready") return; centre(""); audioOn(); sfx("whistle", 1); S.phase = "kick"; S.setT = 0; }
+  const loadingPlayers = () => !!(S && S.waitGLB && !S.noReal && GP.Real && !GP.Real.playerReady());
+  function begin() { if (!S || S.phase !== "ready") return; if (loadingPlayers()) { toast("Loading the players…", "", 1.2); return; } /* the 3D players are still downloading */ centre(""); audioOn(); sfx("whistle", 1); S.phase = "kick"; S.setT = 0; }
   function stop() { cancelAnimationFrame(raf); Object.keys(keys).forEach(k => keys[k] = false); if (S) { if (S.au) try { S.au.ac.close(); } catch (e) {} if (S.V) try { S.V.renderer.dispose(); } catch (e) {} } }
   function result(quit) {
     const tot = S.stats.pos[0] + S.stats.pos[1] || 1;

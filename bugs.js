@@ -8,13 +8,16 @@
 //   • the Mac app, or anywhere without the online database: kept on this computer.
 // The owner's Bug inbox lists them, and "Share with Claude" packs them (text + screenshots) into one zip to send.
 (() => {
-  const VERSION = "45";
+  const VERSION = "47";
   const U = GP.U, esc = U.esc;
 
   // ---- the last few things that went wrong, so a report carries them ----
   const LOG = [];
   const note = (k, m) => { LOG.push(`${new Date().toISOString().slice(11, 19)} ${k}: ${String(m).slice(0, 700)}`); if (LOG.length > 40) LOG.shift(); };
-  window.addEventListener("error", e => note("error", (e.message || "?") + (e.filename ? ` (${String(e.filename).split("/").pop()}:${e.lineno})` : "")));
+  // v47: say something useful once, instead of failing silently (cross-origin "Script error." and ResizeObserver noise are ignored)
+  let told = false;
+  const tell = m => { if (told || /ResizeObserver|^Script error\.?$/i.test(String(m || ""))) return; told = true; setTimeout(() => { try { GP.toast("⚠️ Something went wrong in the game. It's been noted (your saves are safe). Settings › Report a bug sends it in."); } catch (e) { } }, 50); };
+  window.addEventListener("error", e => { note("error", (e.message || "?") + (e.filename ? ` (${String(e.filename).split("/").pop()}:${e.lineno})` : "")); tell(e.message); });
   window.addEventListener("unhandledrejection", e => note("promise", e.reason && (e.reason.stack || e.reason.message) || e.reason));
   const ce = console.error; console.error = (...a) => { try { note("console", a.map(x => x && x.stack ? x.stack : typeof x === "object" ? JSON.stringify(x) : String(x)).join(" ")); } catch (e) { } return ce.apply(console, a); };
 

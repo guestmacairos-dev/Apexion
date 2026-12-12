@@ -227,6 +227,14 @@
     let tot = 0; const arr = ids.slice(0, 26).map(id => { const p = st.players[id]; const x = (w[p.pos] || 1) * Math.pow(p.o / 70, 4); tot += x; return [id, x]; });
     let r = Math.random() * tot; for (const [id, x] of arr) { r -= x; if (r <= 0) return id; } return arr[0] && arr[0][0];
   }
+  // v47 training focus (your club only; st.train is optional: older saves = Balanced)
+  const TRAIN = { bal: { n: "Balanced", d: "No trade-offs." }, fit: { n: "Fitness", d: "Injury risk in matches about 40% lower; form builds a little slower." },
+    att: { n: "Attacking", d: "Forwards' and attacking midfielders' form rises faster after good games; defenders' a bit slower." },
+    def: { n: "Defending", d: "Defenders' and keepers' form rises faster after good games; attackers' a bit slower." },
+    youth: { n: "Youth focus", d: "Players 21 and under develop about 40% faster at the end of the season; senior players (28+) are a little less happy." },
+    rest: { n: "Rest & recovery", d: "Injuries heal faster and morale lifts after every match, but form drifts down." } };
+  const ATT_POS = { ST: 1, LW: 1, RW: 1, AM: 1, LM: 1, RM: 1 }, DEF_POS = { GK: 1, CB: 1, LB: 1, RB: 1 };
+  const trainK = (st, p) => { const t = st.train || "bal"; if (t === "fit") return .85; if (t === "rest") return .8; if (t === "att") return ATT_POS[p.pos] ? 1.25 : DEF_POS[p.pos] ? .85 : 1; if (t === "def") return DEF_POS[p.pos] ? 1.25 : ATT_POS[p.pos] ? .85 : 1; return 1; };
   // form and morale after every match: good games lift form, playing time and winning keep players happy
   function afterMatch(st, cid, rated, gd) {
     const c = st.clubs[cid]; if (!c) return;
@@ -235,7 +243,8 @@
       const p = st.players[id]; if (!p) return;
       if (p.fm == null) p.fm = 0; if (p.mo == null) p.mo = 65;
       if (rated[id] != null) {
-        p.fm = U.clamp(p.fm * .85 + (rated[id] - 6.7) * .9, -6, 6);
+        const tk = cid === st.club ? trainK(st, p) : 1, dl = (rated[id] - 6.7) * .9;
+        p.fm = U.clamp(p.fm * .85 + (dl > 0 ? dl * tk : dl) - (cid === st.club && st.train === "rest" ? .15 : 0), -6, 6);
         p.mo += 1.2 + (gd > 0 ? 2 : gd < 0 ? -2 : 0);
       } else {
         p.fm *= .92;
@@ -243,6 +252,7 @@
         p.mo -= p.inj ? .3 : expects ? (p.role === "star" ? 3.2 : 2.2) : .6;
         if (cid === st.club && expects && p.mo < 30 && !p.moaned && !p.inj) { p.moaned = 1; news(st, `😠 ${p.n} is unhappy about his playing time.`); }
       }
+      if (cid === st.club) { if (st.train === "rest") p.mo += .8; else if (st.train === "youth" && p.a >= 28) p.mo -= .3; }
       p.mo = U.clamp(p.mo, 5, 99); if (p.mo > 45) p.moaned = 0;
       p.fm = Math.round(p.fm * 10) / 10;
     });
@@ -280,6 +290,7 @@
     if (st.cont) cupAdvance(st, st.cont, CONT_DAYS, true);
     // daily-ish: injuries heal, wages, AI transfers in windows
     Object.values(st.players).forEach(p => { if (p.inj > 0) p.inj--; });
+    if (st.train === "rest" && d % 3 === 0 && st.clubs[st.club]) st.clubs[st.club].sq.forEach(id => { const p = st.players[id]; if (p && p.inj > 0) p.inj--; });
     if (d % 2 === 0) Object.entries(st.clubs).forEach(([id, c]) => { const wb = wageBill(st, id) / 1e6; c.bal -= wb * .5; });
     if (inWindow(st, d) && !st.catchUp) aiTransfers(st);
     if (inWindow(st, d) && !st.catchUp && Math.random() < .25) incomingBid(st);
@@ -392,11 +403,11 @@
     // continental places from this season's tables
     seedContinental(st, false);
     // players: age, develop, retire, contracts
-    const freeAgents = [];
+    const freeAgents = [], mineSq = new Set((st.clubs[st.club] || { sq: [] }).sq);
     Object.entries(st.players).forEach(([id, p]) => {
       p.a++; p.fm = (p.fm || 0) * .3; p.mo = Math.round((p.mo != null ? p.mo : 65) * .5 + 33); p.u = (p.u || 0) * .5;
       const played = p.s.ap;
-      if (p.a <= 23) p.o = Math.min(p.pt, p.o + Math.max(0, (p.pt - p.o) * (played > 15 ? .28 : .14) + U.rnd(-1, 2)));
+      if (p.a <= 23) p.o = Math.min(p.pt, p.o + Math.max(0, (p.pt - p.o) * (played > 15 ? .28 : .14) * (st.train === "youth" && p.a <= 22 && mineSq.has(id) ? 1.4 : 1) + U.rnd(-1, 2)));
       else if (p.a <= 29) p.o = Math.min(p.pt, p.o + U.rnd(-1, 1.5));
       else if (p.a <= 32) p.o -= U.rnd(0, 2);
       else p.o -= U.rnd(1, 4);
@@ -493,7 +504,7 @@
     }
     if (Math.random() < .006) {
       const side = Math.random() < .5 ? "h" : "a", pid = U.pick(M[side].onPitch.filter(Boolean)), p = st.players[pid];
-      if (p) { p.inj = U.ri(3, 16); M.ev.push({ m: M.min, t: `🤕 ${p.n} goes down injured.`, big: side === M.mine }); if (side !== M.mine || true) aiSub(st, M, side, pid); }
+      if (p && !(side === M.mine && st.train === "fit" && Math.random() < .4)) { p.inj = U.ri(3, 16); M.ev.push({ m: M.min, t: `🤕 ${p.n} goes down injured.`, big: side === M.mine }); if (side !== M.mine || true) aiSub(st, M, side, pid); }
     }
     if (M.min >= 60 && M[M.mine === "h" ? "a" : "h"].subs < 3 && Math.random() < .04) aiSub(st, M, M.mine === "h" ? "a" : "h");
     if (M.min === 45) M.ev.push({ m: 45, t: `Half-time: ${M.hg}–${M.ag}.` });
@@ -584,11 +595,13 @@
     const list = me.sq.map(id => [id, st.players[id]]).sort((a, b) => key === "pos" ? order[a[1].pos] - order[b[1].pos] || b[1].o - a[1].o : key === "age" ? a[1].a - b[1].a : b[1][key] - a[1][key]);
     const xi = new Set(me.xi || []);
     return `<div class="page-h"><h1>Squad</h1><span class="muted">${me.sq.length} players</span><div class="grow"></div>${["pos", "o", "pt", "age", "v"].map(k => `<button class="btn sm ${key === k ? "pri" : ""}" data-a="fb:sort" data-k="${k}">${{ pos: "Position", o: "Rating", pt: "Potential", age: "Age", v: "Value" }[k]}</button>`).join("")}</div>
+      <div class="card fb-train"><div class="row" style="gap:8px;flex-wrap:wrap;align-items:center"><b>Training focus</b>${Object.entries(TRAIN).map(([k, t]) => `<button class="btn sm ${(st.train || "bal") === k ? "pri" : ""}" data-a="fb:train" data-k="${k}">${t.n}</button>`).join("")}</div><div class="muted" style="margin-top:6px;font-size:12.5px">${esc(TRAIN[st.train || "bal"].d)}</div></div>
       <div class="card"><table><tr><th>Pos</th><th>Player</th><th class="r">Age</th><th>OVR</th><th>Form</th><th>Morale</th><th>POT</th><th class="r">Value</th><th class="r">Wage</th><th class="r">Contract</th><th class="r">Apps</th><th class="r">Goals</th><th class="r">Avg</th><th></th></tr>
       ${list.map(([id, p]) => `<tr class="click" data-a="fb:player" data-id="${id}"><td class="pos">${p.pos}</td><td>${face(id, p, 24)} ${U.flag(p.nat)} <b>${esc(p.n)}</b>${xi.has(id) ? ` <span class="tag">XI</span>` : ""}${p.inj ? ` <span class="tag bad">Injured ${p.inj}</span>` : ""}${p.ban ? ` <span class="tag bad">Banned</span>` : ""}${(me.list || []).includes(id) ? ` <span class="tag warn">Listed</span>` : ""}${p.youth ? ` <span class="tag good">Academy</span>` : ""}</td>
         <td class="r num">${p.a}</td><td>${ovrNow(p)}</td><td>${formTag(p)}</td><td>${moraleTag(p)}</td><td class="dim num">${p.pt}</td><td class="r num">${U.eur(p.v)}</td><td class="r num muted">${U.eur(p.w)}</td><td class="r num ${p.ce <= st.season + 1 ? "warn" : "muted"}">${p.ce}</td><td class="r num">${p.s.ap}</td><td class="r num">${p.s.g}</td><td class="r num muted">${p.s.ap ? (p.s.rt / p.s.ap).toFixed(1) : "–"}</td><td class="r dim">›</td></tr>`).join("")}</table></div>`;
   };
   GP.on("fb:sort", el => { sub.sort = el.dataset.k; render(); });
+  GP.on("fb:train", el => { const st = GP.cur && GP.cur.state; if (!st || !TRAIN[el.dataset.k]) return; st.train = el.dataset.k === "bal" ? undefined : el.dataset.k; save(); render(); });
   GP.on("fb:player", el => playerModal(S(), el.dataset.id));
   function playerModal(st, id) {
     const p = st.players[id], c = p.c && st.clubs[p.c], mine = p.c === st.club;
@@ -982,16 +995,43 @@
     // play out anything left (other leagues finishing later)
     while (st.day <= lastDay(st)) { simDay(st, st.day); st.day++; }
     const season = st.season, clubName = st.clubs[st.club].n;
+    // snapshot for the season review (the rollover resets stats and moves ratings)
+    const lgId = st.clubs[st.club].lg, row = table(st, lgId).find(x => x.id === st.club) || {}, target = st.board ? st.board.target : null, bal0 = st.clubs[st.club].bal;
+    const squad0 = st.clubs[st.club].sq.map(id => [id, st.players[id]]).filter(x => x[1]).map(([id, p]) => ({ id, n: p.n, o: p.o, g: p.s.g, as: p.s.as, ap: p.s.ap, rt: p.s.ap ? p.s.rt / p.s.ap : 0 }));
+    const tro0 = st.mgr.trophies.length;
     const r = endSeason(st); GP.autosave(true);
     const h = st.history[st.history.length - 1];
+    // manager reputation (v47): 50 to start; moves with where you finish against the board's target, and trophies
+    const won = st.mgr.trophies.length - tro0, diffT = target ? target - r.myPos : 0, rep0 = st.mgr.rep == null ? 50 : st.mgr.rep;
+    st.mgr.rep = Math.round(U.clamp(rep0 + U.clamp(diffT * 3, -15, 15) + won * 8 + (r.sacked ? -10 : 0), 1, 99)); // at most ±15 a season from where you finish
+    st.mgr.best = Math.min(st.mgr.best || 99, r.myPos);
+    h.rep = st.mgr.rep; h.pts = row.pts; h.w = row.w; h.d = row.d; h.l = row.l; h.gf = row.gf; h.ga = row.ga; h.target = target;
+    GP.autosave(true);
     if (r.sacked) {
-      const offers = Object.keys(st.clubs).filter(id => id !== st.club && st.clubs[id].rep <= st.clubs[st.club].rep - 5).sort(() => Math.random() - .5).slice(0, 3);
+      // the clubs that still want you: a reputation earned elsewhere keeps better doors open
+      const cap = Math.max(st.clubs[st.club].rep - 5, (st.mgr.rep || 50) - 10);
+      const offers = Object.keys(st.clubs).filter(id => id !== st.club && st.clubs[id].rep <= cap).sort(() => Math.random() - .5).slice(0, 3);
       GP.modal(`<h2>😬 You've been sacked</h2><p class="muted">${esc(clubName)} finished ${U.ord(r.myPos)}. The board wanted better. A few clubs still want you though:</p>
         <div class="grid3">${offers.map(id => `<button class="opt" data-a="fb:newjob" data-id="${id}"><b>${kit(st.clubs[id])} ${esc(st.clubs[id].n)}</b><span>${esc(st.leagues[st.clubs[id].lg].n)} · Rep ${st.clubs[id].rep}</span></button>`).join("")}</div>`).dataset.lock = "1";
       return;
     }
-    GP.modal(`<h2>🏁 ${season}/${String(season + 1).slice(2)} review</h2><p>${esc(clubName)} finished <b>${U.ord(r.myPos)}</b> in the ${esc(h.lg)}.</p>
-      <table><tr><td class="muted">Champions</td><td><b>${esc(h.champs[st.clubs[st.club].lg] || Object.values(h.champs)[0])}</b></td></tr><tr><td class="muted">Cup</td><td>${esc(h.cup)}</td></tr><tr><td class="muted">Champions Cup</td><td>${esc(h.cont)}</td></tr><tr><td class="muted">Top scorer</td><td>${esc(h.top)}</td></tr></table>
+    const by = (f, n) => squad0.filter(x => x.ap > 0).sort((a, b) => b[f] - a[f]).slice(0, n);
+    const ts = by("g", 1)[0], ta = by("as", 1)[0], tr = squad0.filter(x => x.ap >= 8).sort((a, b) => b.rt - a.rt)[0];
+    const grew = squad0.map(x => ({ x, p: st.players[x.id] })).filter(o => o.p && o.p.o > o.x.o).sort((a, b) => (b.p.o - b.x.o) - (a.p.o - a.x.o)).slice(0, 3);
+    const met = target != null && r.myPos <= target, money = st.clubs[st.club].bal - bal0, repD = st.mgr.rep - rep0;
+    const promo = st.clubs[st.club].lg !== lgId ? (st.leagues[st.clubs[st.club].lg].n === "Premier League" || st.clubs[st.club].lg === "ENG1" ? "🎉 Promoted!" : "😞 Relegated") : "";
+    GP.modal(`<div class="fb-review"><div class="fbr-head"><div><span class="fbr-tag">SEASON REVIEW</span><h2>${season}/${String(season + 1).slice(2)} · ${esc(clubName)}</h2></div><div class="fbr-pos"><b>${U.ord(r.myPos)}</b><span>${esc(h.lg)}</span></div></div>
+      ${promo ? `<div class="fbr-banner">${promo}</div>` : ""}
+      <div class="fbr-grid">
+        <div class="fbr-card"><h4>Record</h4><div class="fbr-big">${row.w || 0}-${row.d || 0}-${row.l || 0}</div><span class="muted">${row.pts || 0} pts · goals ${row.gf || 0}-${row.ga || 0}</span></div>
+        <div class="fbr-card ${met ? "good" : "bad"}"><h4>Board target</h4><div class="fbr-big">${target ? U.ord(target) : "—"}</div><span>${target == null ? "" : met ? "✅ Target met" : `❌ Missed by ${r.myPos - target}`}</span></div>
+        <div class="fbr-card"><h4>Manager reputation</h4><div class="fbr-big">${st.mgr.rep}</div><span class="${repD >= 0 ? "pos" : "neg"}">${repD >= 0 ? "▲" : "▼"} ${Math.abs(repD)} this season</span></div>
+        <div class="fbr-card"><h4>Finances</h4><div class="fbr-big">${money >= 0 ? "+" : "−"}€${Math.abs(money).toFixed(1)}m</div><span class="muted">season-end prize money</span></div>
+      </div>
+      <table class="fbr-tab"><tr><td class="muted">Your top scorer</td><td>${ts ? `<b>${esc(ts.n)}</b> · ${ts.g} goals` : "—"}</td></tr><tr><td class="muted">Most assists</td><td>${ta ? `<b>${esc(ta.n)}</b> · ${ta.as}` : "—"}</td></tr><tr><td class="muted">Best rated (8+ games)</td><td>${tr ? `<b>${esc(tr.n)}</b> · ${tr.rt.toFixed(2)}` : "—"}</td></tr>
+        <tr><td class="muted">Improved over the summer</td><td>${grew.length ? grew.map(o => `${esc(o.p.n)} <span class="pos">+${o.p.o - o.x.o}</span>`).join(" · ") : "—"}</td></tr>
+        <tr><td class="muted">Champions</td><td><b>${esc(h.champs[st.clubs[st.club].lg] || h.champs[lgId] || Object.values(h.champs)[0])}</b></td></tr><tr><td class="muted">Cup</td><td>${esc(h.cup)}</td></tr><tr><td class="muted">Champions Cup</td><td>${esc(h.cont)}</td></tr><tr><td class="muted">League top scorer</td><td>${esc(h.top)}</td></tr>
+        <tr><td class="muted">Trophies as a manager</td><td>${st.mgr.trophies.length}${won ? ` <span class="pos">(+${won} this season)</span>` : ""} · ${st.mgr.seasons} season${st.mgr.seasons === 1 ? "" : "s"}</td></tr></table></div>
       <p class="muted" style="margin-top:12px">Players aged a year, youngsters developed, contracts ran out and new academy kids joined every club. The summer transfer window is open.</p>
       <div class="row" style="justify-content:flex-end"><button class="btn pri" data-a="fb:newseasongo">Start ${st.season}/${String(st.season + 1).slice(2)} ›</button></div>`);
   });
@@ -1046,5 +1086,7 @@
     const players = xi.map((id, i) => { const p = D.players[id]; if (!p) return null; const [pos, px, py] = slots[i]; return { id, n: p.n, pos, px, py, o: Math.round(eff(p, pos)), nat: p.nat, a: p.a }; }).filter(Boolean);
     return { id: cid, n: c0.n, lg: c0.lg, col: c0.col, rep: c0.rep, f, att: Math.round(s.att), mid: Math.round(s.mid), def: Math.round(s.def), ovr: Math.round(s.all), players };
   }
-  GP._fb = { kickTeam, FORMS: Object.keys(FORMS), newWorld, advance, table, quickPlay, endSeason, myNext, allFixtures, newMatch, matchMinute, finishMatch, simDay, lastDay };
+  // for tests and the browser console only: nothing here is called by the game itself
+  GP._fb = { TRAIN, trainK, afterMatch, kickTeam, FORMS: Object.keys(FORMS), newWorld, advance, table, quickPlay, endSeason, myNext, allFixtures, newMatch, matchMinute, finishMatch, simDay, lastDay,
+    state: () => S(), strength, autoXI, bestFormation, newSeason, dayLabel };
 })();

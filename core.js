@@ -65,7 +65,10 @@ const GP = (() => {
   let emoQ = false; const emoObs = new MutationObserver(() => { if (emoQ) return; emoQ = true; requestAnimationFrame(() => { emoQ = false; swapEmoji(document.body); medals(document.body); }); });
   document.addEventListener("DOMContentLoaded", () => { swapEmoji(document.body); emoObs.observe(document.body, { childList: true, subtree: true, characterData: true }); });
   // menu sounds: a soft tick on hover, a click on press (Web Audio, quiet)
-  let uiAC = null; const uiSnd = (f, d, g) => { if (settings.uiSound === false) return; try { uiAC = uiAC || new (window.AudioContext || window.webkitAudioContext)(); const t = uiAC.currentTime, o = uiAC.createOscillator(), v = uiAC.createGain(); o.type = "triangle"; o.frequency.setValueAtTime(f, t); o.frequency.exponentialRampToValueAtTime(f * .6, t + d); v.gain.setValueAtTime(g, t); v.gain.exponentialRampToValueAtTime(.0001, t + d); o.connect(v); v.connect(uiAC.destination); o.start(t); o.stop(t + d + .02); } catch (e) {} };
+  // volume (v47): overall x per-part, 0..1. Parts: race (engine, tyres, crowd at the track), match (football crowd and
+  // effects), voice (the engineer's spoken radio), ui (menu clicks). Kept in settings.vol, default everything 100.
+  const vol = k => { const v = settings.vol || {}; const m = v.master == null ? 100 : v.master, p = k && v[k] != null ? v[k] : 100; return Math.max(0, Math.min(1, (m / 100) * (p / 100))); };
+  let uiAC = null; const uiSnd = (f, d, g) => { if (settings.uiSound === false) return; g = (g == null ? 1 : g) * vol("ui"); try { uiAC = uiAC || new (window.AudioContext || window.webkitAudioContext)(); const t = uiAC.currentTime, o = uiAC.createOscillator(), v = uiAC.createGain(); o.type = "triangle"; o.frequency.setValueAtTime(f, t); o.frequency.exponentialRampToValueAtTime(f * .6, t + d); v.gain.setValueAtTime(g, t); v.gain.exponentialRampToValueAtTime(.0001, t + d); o.connect(v); v.connect(uiAC.destination); o.start(t); o.stop(t + d + .02); } catch (e) {} };
   let lastHover = null; document.addEventListener("mouseover", e => { const b = e.target.closest && e.target.closest(".btn,.nav button,.mi,.opt,.pk"); if (b && b !== lastHover && !document.getElementById("ptw")) { lastHover = b; uiSnd(1800, .035, .012); } });
   document.addEventListener("mousedown", e => { if (e.target.closest && e.target.closest(".btn,.nav button,.mi,.opt,.pk") && !document.getElementById("ptw")) uiSnd(900, .07, .03); }, true);
 
@@ -135,7 +138,11 @@ const GP = (() => {
 
   // ---------- settings ----------
   let settings = Object.assign({ breakMin: 20 }, window.GP_SETTINGS || (() => { try { return JSON.parse(localStorage.getItem("gp-settings") || "{}"); } catch (e) { return {}; } })());
+  // v47 accessibility: "Reduce motion" (follows the device setting unless you pick one) turns off menu animations and camera shake
+  const reduceMotion = () => settings.motion === "reduce" || (settings.motion !== "full" && !!(window.matchMedia && matchMedia("(prefers-reduced-motion: reduce)").matches));
+  const applyMotion = () => { try { document.documentElement.classList.toggle("reduce-motion", reduceMotion()); } catch (e) { } };
   function saveSettings() {
+    applyMotion();
     if (bridge()) bridge().postMessage({ type: "settings", json: JSON.stringify(settings) });
     else try { localStorage.setItem("gp-settings", JSON.stringify(settings)); } catch (e) { }
   }
@@ -269,13 +276,15 @@ const GP = (() => {
       <div class="badge2"><b>${new Date().getFullYear()} season</b><em>GP${String(new Date().getFullYear()).slice(2)}</em></div></div>`;
     if (GP.Showroom) setTimeout(() => GP.Showroom.mount(document.getElementById("showC"), last), 30);
     if (GP.Stage) GP.Stage.mount(document.querySelector(".home2"));
-    if (document.querySelector("#modal .hs-modal")) homeSettings();
+    if (document.querySelector("#modal .hs-settings")) homeSettings(); // (only the Settings window itself: other windows share its look)
   }
   // everything that used to crowd the bottom of the home screen now lives in one Settings window
   function homeSettings() {
-    modal(`<div class="hs-modal"><h2>Settings</h2>
+    modal(`<div class="hs-modal hs-settings"><h2>Settings</h2>
       <div class="hs-row"><span class="lbl">Graphics</span><div class="seg">${[["ultra", "Ultra"], ["high", "High"], ["classic", "Classic"]].map(([k, l]) => `<button class="${(settings.gfx || "ultra") === k ? "on" : ""}" data-a="gp:gfx" data-k="${k}">${l}</button>`).join("")}</div></div>
       <div class="hs-row"><span class="lbl">Break timer</span><div class="seg">${[0, 15, 20, 30, 45].map(m => `<button class="${settings.breakMin === m ? "on" : ""}" data-a="gp:break" data-m="${m}">${m ? m + "m" : "Off"}</button>`).join("")}</div></div>
+      ${[["master", "Volume"], ["race", "Race sound"], ["match", "Match crowd"], ["voice", "Engineer voice"]].map(([k, l]) => { const v = (settings.vol || {})[k]; const n = v == null ? 100 : v; return `<div class="hs-row"><span class="lbl">${l}</span><div class="vol-row"><input type="range" min="0" max="100" step="5" value="${n}" data-vol="${k}" aria-label="${l}"><b data-volv="${k}">${n}%</b></div></div>`; }).join("")}
+      <div class="hs-row"><span class="lbl">Motion</span><div class="seg">${[["auto", "Device"], ["full", "Full"], ["reduce", "Reduced"]].map(([k, l]) => `<button class="${(settings.motion || "auto") === k ? "on" : ""}" data-a="gp:motion" data-k="${k}">${l}</button>`).join("")}</div></div>
       <div class="hs-row"><span class="lbl">Menu sounds</span><div class="seg"><button class="${settings.uiSound !== false ? "on" : ""}" data-a="gp:snd">On</button><button class="${settings.uiSound === false ? "on" : ""}" data-a="gp:snd">Off</button></div></div>
       ${bridge() ? `<div class="hs-row"><span class="lbl">Your saves</span><button class="btn sm" data-a="gp:folder">Open saves folder</button></div>` : `<div class="hs-row"><span class="lbl">Your saves</span><div class="row" style="gap:6px"><button class="btn sm" data-a="gp:backup">Download save</button><button class="btn sm" data-a="gp:restore">Load save</button></div></div>${GP.cloud ? `<div class="dim" style="font-size:12px;margin-top:-4px">${U.esc(GP.cloud.status)}</div>` : ""}`}
       ${GP.Online ? `${GP.Online.on ? `<div class="hs-row"><span class="lbl">Players</span><button class="btn sm" data-a="onl:open">🟢 Who's online${GP.Online.n != null ? ` (${GP.Online.n})` : ""}</button></div>` : ""}<div class="dim" style="font-size:11.5px;margin-top:-2px">While you play on the website, the game's owner can see that you're online (your Google name or "Guest", and which screen). Nobody else can.</div>` : ""}
@@ -286,6 +295,9 @@ const GP = (() => {
   }
   on("gp:hset", homeSettings);
   on("wn:all", () => GP.whatsNew && GP.whatsNew(true));
+  // volume sliders: live, no redraw (the change is heard straight away in a race or match too)
+  document.addEventListener("input", e => { const k = e.target && e.target.dataset && e.target.dataset.vol; if (!k) return; settings.vol = Object.assign({}, settings.vol || {}, { [k]: +e.target.value }); const b = document.querySelector(`[data-volv="${k}"]`); if (b) b.textContent = e.target.value + "%"; saveSettings(); try { window.dispatchEvent(new Event("gp:volume")); } catch (x) { } });
+  on("gp:motion", el => { settings.motion = el.dataset.k === "auto" ? undefined : el.dataset.k; saveSettings(); renderHome(); });
   on("gp:snd", () => { settings.uiSound = settings.uiSound === false; saveSettings(); renderHome(); });
   document.addEventListener("keydown", e => { if (!document.querySelector(".home2") || document.getElementById("modal")) return; const k = { Enter: '.mi.big[data-a="gp:load"]', Digit1: '[data-a="gp:new"][data-k="f1"]', Digit2: '[data-a="fr:open"]', Digit3: '[data-a="gp:new"][data-k="fb"]', Digit4: '[data-a="ko:open"]', Digit5: '.mi[data-a="gp:saves"]', Digit6: '[data-a="pf:open"]' }[e.code]; const el = k && document.querySelector(k); if (el) { e.preventDefault(); el.click(); } });
   on("gp:new", el => games[el.dataset.k].wizard());
@@ -355,6 +367,6 @@ const GP = (() => {
     if (bridge()) return;
     try { Object.keys(localStorage).forEach(k => { if (!/^gp-save-/.test(k)) return; const v = localStorage.getItem(k); if (v && v.charCodeAt(0) !== 2 && v.length > 20000) { const z = LZ.pack(v); if (LZ.unpack(z) === v) localStorage.setItem(k, z); } }); } catch (e) { console.warn("[saves]", e); }
   }
-  function boot() { try { squeeze(); repairIndex(); } catch (e) { } renderHome(); }
-  return { backupData, restoreData, repairIndex, LZ, setSettings: o => { settings = Object.assign({ breakMin: 20 }, o || {}); }, ic, U, Store, _loaded, flush, autosave, start, home, shell, modal, close, toast, on, games, boot, get cur() { return cur; }, get busy() { return mouseIsDown; }, settings: () => settings, saveSettings, bridge, renderHome, DIFF, diffPicker };
+  function boot() { try { squeeze(); repairIndex(); } catch (e) { } applyMotion(); renderHome(); }
+  return { vol, reduceMotion, backupData, restoreData, repairIndex, LZ, setSettings: o => { settings = Object.assign({ breakMin: 20 }, o || {}); }, ic, U, Store, _loaded, flush, autosave, start, home, shell, modal, close, toast, on, games, boot, get cur() { return cur; }, get busy() { return mouseIsDown; }, settings: () => settings, saveSettings, bridge, renderHome, DIFF, diffPicker };
 })();

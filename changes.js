@@ -2,8 +2,25 @@
 // the version you last played (kept in your settings, so it works in the Mac app and on the website).
 // To add a version: put it at the top of the list and bump GP.VERSION (and VERSION in bugs.js).
 (() => {
-  GP.VERSION = "45";
+  GP.VERSION = "47";
   const CHANGES = [
+    { v: "47", items: [
+      "Cloud saves are safer: a save is uploaded in full before it replaces the old one, and if the upload breaks halfway the game loads your previous cloud save instead of a broken one.",
+      "Switching tabs or apps mid-race no longer leaves the throttle or steering stuck on: the race (or match) pauses and the sound goes quiet until you come back.",
+      "Small phones and tablets: the minimap, tyre readout and dash no longer sit under the touch controls.",
+      "AI pit strategy: every car has its own plan. Some stop early, some stretch their tyres, they take cheap stops under the safety car, and they react when the car ahead pits (they'll try to cover your undercut too).",
+      "Race results now show your strategy: each tyre stint, and what it cost you (tyres past the 70% grip cliff, or an extra stop).",
+      "Adaptive AI on Normal was measured and retuned: the slowest drivers now finish mid-pack instead of near the front, so it stays a race.",
+      "F1 career milestones: first points, first podium, first win, 50 starts and more, in your news and on your profile page.",
+      "Football: new Training focus on the Squad page (Fitness, Attacking, Defending, Youth, Rest). Each has a real trade-off for form, morale, injuries or young players' growth.",
+      "Football: a proper season review at the end of each season, with your record, the board's target, your manager reputation, finances and the best players. Job offers after a sacking depend on your reputation.",
+      "Kick-off waits until the 3D players have loaded (the button says so) instead of starting with players missing.",
+      "Volume sliders in Settings: overall, race sound, match crowd and the engineer's voice, separately.",
+      "Settings › Motion: Reduced turns off menu animations and camera shake (it follows your device's setting unless you pick one).",
+      "If something goes wrong, the game now says so once (and that your saves are safe) instead of failing silently.",
+      "Smoother HUD: the race and match overlays only update what actually changed, which is much less work every frame.",
+      "Fixed: opening Saves or Announcements could be swapped for the Settings window.",
+    ] },
     { v: "45", items: [
       "Saves have their own tile on the home menu (key 5): every F1 and football save in one place, with Continue and Delete.",
       "Announcements now pop up like What's new, once, on the menu (never during a race or a match). The old bar along the bottom covered your saves; that's gone. See it again in Settings › 📣 Announcement.",

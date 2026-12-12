@@ -18,15 +18,30 @@
   const load = src => new Promise((ok, no) => { const s = document.createElement("script"); s.src = src; s.onload = ok; s.onerror = () => no(new Error("couldn't load " + src)); document.head.appendChild(s); });
 
   let auth, db, uid = null, busy = false, lastJson = "", timer = 0;
-  const head = () => db.collection("saves").doc(uid), part = k => db.collection("saves").doc(uid).collection("parts").doc(String(k));
+  // Safe uploads (v46): every upload writes its parts under a new generation name ("<gen>-0", "<gen>-1", ...), and
+  // only then the header, which points at that generation and remembers the previous one. An upload that's cut off
+  // half-way leaves the header (and the parts it points at) exactly as they were, so the cloud copy is never broken.
+  // A restore that can't read the newest generation falls back to the previous one. Old saves written before v46
+  // (parts named "0", "1", ...) still load. Clean-up only removes generations that are neither current nor previous
+  // and are over 10 minutes old, so two browsers saving at the same moment can't delete each other's parts.
+  const head = () => db.collection("saves").doc(uid), parts = () => db.collection("saves").doc(uid).collection("parts");
+  const part = (g, k) => parts().doc(g ? `${g}-${k}` : String(k));
+  async function readGen(G) { // G = {g?, n, z, size}
+    const out = []; for (let k = 0; k < G.n; k++) { const p = await part(G.g, k).get(); if (!p.exists) throw new Error("missing part " + k); out.push(p.data().s); }
+    const s = out.join(""); if (G.size != null && s.length !== G.size) throw new Error("save parts don't add up");
+    return JSON.parse(await gunzip({ z: G.z, s }));
+  }
+  async function readCloud(H) {
+    try { return await readGen(H); }
+    catch (e) { if (H.prev && H.prev.n) { console.warn("[gsave] newest cloud save unreadable, using the previous one", e); return await readGen(H.prev); } throw e; }
+  }
 
   async function pull(always) {
     const h = await head().get();
     if (h.exists) {
       const H = h.data();
       if (always || H.at > stamp() + 1000) { // (on sign-in we always merge: saves from both sides are kept)
-        const parts = []; for (let k = 0; k < H.n; k++) { const p = await part(k).get(); parts.push(p.exists ? p.data().s : ""); }
-        const o = JSON.parse(await gunzip({ z: H.z, s: parts.join("") }));
+        const o = await readCloud(H);
         GP.restoreData(o); setStamp(H.at); try { GP.setSettings(JSON.parse(localStorage.getItem("gp-settings") || "{}")); } catch (e) { }
         if (!always || H.at > stamp() + 1000) GP.toast("Loaded your saves");
       }
@@ -39,15 +54,27 @@
     try {
       const o = GP.backupData(); delete o.data["gp-cloud-at"]; const json = JSON.stringify(o.data);
       if (json !== lastJson || force) {
-        const z = await gzip(JSON.stringify(o)), n = Math.ceil(z.s.length / CH) || 1, at = Date.now();
-        for (let k = 0; k < n; k++) await part(k).set({ s: z.s.slice(k * CH, (k + 1) * CH) });
-        await head().set({ at, n, z: z.z, size: z.s.length, name: (C.user && C.user.name) || "" });
+        const z = await gzip(JSON.stringify(o)), n = Math.ceil(z.s.length / CH) || 1, at = Date.now(), g = at.toString(36);
+        const old = await head().get(), O = old.exists ? old.data() : null;
+        for (let k = 0; k < n; k++) await part(g, k).set({ s: z.s.slice(k * CH, (k + 1) * CH) });
+        const prev = O && O.n ? { g: O.g || null, n: O.n, z: O.z, size: O.size != null ? O.size : null, at: O.at } : null;
+        await head().set({ at, n, z: z.z, size: z.s.length, g, prev, name: (C.user && C.user.name) || "" }); // the switch-over: one write
         setStamp(at); lastJson = json; C.last = at; C.status = "Saved to your Google account";
+        tidy(g, prev && prev.g).catch(e => console.warn("[gsave] tidy", e));
       }
     } catch (e) { C.status = "Save failed, will retry"; console.warn("[gsave]", e); }
     busy = false;
   }
   C.push = push;
+  async function tidy(g, keepG) {
+    const now = Date.now(), snap = await parts().get();
+    for (const d of snap.docs) {
+      const m = /^([0-9a-z]+)-\d+$/.exec(d.id); if (!m) continue; // pre-v46 parts ("0", "1"...) are left for older versions of the game
+      if (m[1] === g || m[1] === keepG) continue;
+      if (now - parseInt(m[1], 36) < 10 * 60 * 1000) continue; // maybe another browser's upload in progress
+      await d.ref.delete();
+    }
+  }
 
   C.signIn = async () => {
     if (!auth) return;

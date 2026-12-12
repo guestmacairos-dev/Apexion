@@ -14,13 +14,16 @@
     if (dl) C.download = async (name, json) => { try { await dl.save({ filename: name, data: json }); GP.toast("Save downloaded"); } catch (e) { GP.toast("Download cancelled"); } return true; };
     const id = user && await user.id().catch(() => null);
     if (!db || !id) { C.status = "Sign in to Claude to keep your saves online"; return; }
-    const head = db.doc(`data/users/${id}/save`), part = k => db.doc(`data/users/${id}/save-${k}`);
+    // safe uploads (v46), as in gsave.js: parts under a new generation name, then the header (which keeps the previous
+    // generation too); an interrupted upload never breaks the online copy, and a restore falls back to the previous one
+    const head = db.doc(`data/users/${id}/save`), part = (g, k) => db.doc(`data/users/${id}/save-${g ? g + "-" : ""}${k}`);
+    const readGen = async G => { const out = []; for (let k = 0; k < G.n; k++) { const p = await part(G.g, k).get(); if (!p.exists) throw new Error("missing part"); out.push(p.data().s); } const s = out.join(""); if (G.size != null && s.length !== G.size) throw new Error("parts don't add up"); return JSON.parse(await gunzip({ z: G.z, s })); };
+    const readCloud = async H => { try { return await readGen(H); } catch (e) { if (H.prev && H.prev.n) return await readGen(H.prev); throw e; } };
     // 1) on arrival: if the online save is newer than this browser's, bring it in
     try {
       const h = await head.get();
       if (h.exists) { const H = h.data(); if (H.at > stamp() + 1000) {
-        const parts = []; for (let k = 0; k < H.n; k++) { const p = await part(k).get(); parts.push(p.exists ? p.data().s : ""); }
-        const json = await gunzip({ z: H.z, s: parts.join("") }), o = JSON.parse(json);
+        const o = await readCloud(H);
         GP.restoreData(o); setStamp(H.at); try { GP.setSettings(JSON.parse(localStorage.getItem("gp-settings") || "{}")); } catch (e) { }
         if (!GP.cur) GP.renderHome(); GP.toast("Loaded your online save");
       } }
@@ -32,9 +35,13 @@
       if (busy || !C.on) return; busy = true;
       try {
         const o = GP.backupData(); delete o.data["gp-cloud-at"]; const json = JSON.stringify(o.data); if (json === lastJson) { busy = false; return; }
-        const z = await gzip(JSON.stringify(o)), n = Math.ceil(z.s.length / CH) || 1, at = Date.now();
-        for (let k = 0; k < n; k++) await part(k).set({ s: z.s.slice(k * CH, (k + 1) * CH) });
-        await head.set({ at, n, z: z.z, size: z.s.length }); setStamp(at); lastJson = json; C.last = at; C.status = "Saved online";
+        const z = await gzip(JSON.stringify(o)), n = Math.ceil(z.s.length / CH) || 1, at = Date.now(), g = at.toString(36);
+        const old = await head.get(), O = old.exists ? old.data() : null;
+        for (let k = 0; k < n; k++) await part(g, k).set({ s: z.s.slice(k * CH, (k + 1) * CH) });
+        const prev = O && O.n ? { g: O.g || null, n: O.n, z: O.z, size: O.size != null ? O.size : null, at: O.at } : null;
+        await head.set({ at, n, z: z.z, size: z.s.length, g, prev }); setStamp(at); lastJson = json; C.last = at; C.status = "Saved online";
+        // the generation before the previous one is no longer needed (this store can't list documents, so delete by name)
+        if (O && O.prev && O.prev.g && O.prev.g !== g && O.prev.g !== (prev && prev.g)) for (let k = 0; k < O.prev.n; k++) { try { const d = part(O.prev.g, k); if (d.delete) await d.delete(); } catch (e) { } }
       } catch (e) { C.status = e && e.code === "invalid_argument" ? "This page can't save online for you (ask for Contributor access)" : "Online save failed, will retry"; if (e && e.code === "invalid_argument") C.on = false; }
       busy = false;
     }

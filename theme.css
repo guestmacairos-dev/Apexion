@@ -873,3 +873,39 @@ body.pf-on{background:radial-gradient(1200px 600px at 80% -10%,rgba(167,139,250,
 .ann-tag{background:#2563eb}.ann-pop.k-update .ann-tag{background:#16a34a}.ann-pop.k-event .ann-tag{background:#ca8a04}.ann-pop.k-urgent .ann-tag{background:#e10600}
 .ann-body{margin-top:12px;line-height:1.55;white-space:pre-line;font-size:15px}
 #annBar{display:none!important}
+/* v46 B4: phones held sideways: the minimap tucks under the top-right panel and shrinks, clear of BRAKE/GAS */
+@media (max-height:500px){.pt-wrap.touch .pt-mini{transform:scale(.62);transform-origin:top right}.pt-wrap.hud25.touch .pt-mini{top:80px}}
+/* v46 B5: the steering zone stops before the dashboard dials (it used to reach under them on tablets) */
+.pt-wrap.touch .tc-steer{width:min(46%,calc(50% - 150px))}
+/* v46: small phones held sideways: the round dials sit between your thumbs (just right of the steering zone, clear
+   of BRAKE/GAS); in matches the mini-map shrinks so it clears the action buttons */
+@media (max-height:500px){.pt-wrap.hud25.touch .f1-dash{left:calc(min(46%, 50% - 150px) + 8px)!important;transform:scale(.6)!important;transform-origin:bottom left}}
+@media (max-height:420px){.pm.touchon .pm-radar{top:46px;width:120px;height:76px}}
+/* v46 B4: the tyre read-out moves out from under BRAKE/GAS: above the pedals on taller screens, just left of them
+   (past the dials) on phones held sideways */
+.pt-wrap.touch .f1-tyre{right:14px;bottom:184px;transform:scale(.8);transform-origin:bottom right}
+@media (max-height:500px){.pt-wrap.touch .f1-tyre{right:190px;bottom:14px;transform:scale(.62)}}
+/* v47 volume sliders (Settings) */
+.vol-row{display:flex;align-items:center;gap:10px;min-width:0}.vol-row input[type=range]{width:min(220px,40vw);accent-color:#e10600}.vol-row b{min-width:42px;text-align:right;font-variant-numeric:tabular-nums}
+/* v47 football season review */
+.fb-review{max-width:720px}.fbr-head{display:flex;align-items:center;gap:16px;justify-content:space-between;margin-bottom:10px}.fbr-head h2{margin:4px 0 0}
+.fbr-tag{font:800 11px/1 "Titillium Web",sans-serif;letter-spacing:.14em;padding:4px 8px;border-radius:6px;background:#10b981;color:#04130d}
+.fbr-pos{text-align:right}.fbr-pos b{display:block;font:900 italic 40px/1 "Titillium Web",sans-serif}.fbr-pos span{font-size:12px;opacity:.7}
+.fbr-banner{margin:6px 0 12px;padding:10px 14px;border-radius:10px;background:rgba(16,185,129,.15);font-weight:800}
+.fbr-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;margin-bottom:12px}
+.fbr-card{padding:12px;border-radius:12px;background:rgba(127,127,127,.08);border:1px solid rgba(127,127,127,.18)}.fbr-card h4{margin:0 0 6px;font-size:11px;letter-spacing:.12em;text-transform:uppercase;opacity:.7}
+.fbr-card.good{border-color:rgba(34,197,94,.5)}.fbr-card.bad{border-color:rgba(239,68,68,.45)}.fbr-big{font:800 26px/1.1 "Titillium Web",sans-serif}
+.fbr-tab td{padding:5px 8px}.pos{color:#22c55e}.neg{color:#ef4444}
+/* v47 F1 career milestones */
+.miles{display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:8px}.mile{padding:9px 11px;border-radius:10px;background:rgba(250,204,21,.08);border:1px solid rgba(250,204,21,.25)}.mile b{display:block;font-size:13.5px}.mile span{font-size:11.5px;opacity:.7}
+
+/* v47: Settings › Motion › Reduced (or the device's reduce-motion setting) */
+html.reduce-motion *,html.reduce-motion *::before,html.reduce-motion *::after{animation-duration:.001ms!important;animation-iteration-count:1!important;transition-duration:.001ms!important;scroll-behavior:auto!important}
+
+/* v47 race result: strategy strip */
+.pt-strat{margin:8px auto 4px;max-width:520px;text-align:left}
+.pt-strat .sc-h{font-size:10.5px;letter-spacing:.14em;opacity:.7;margin-bottom:4px}
+.pt-strat .sc-bar{display:flex;gap:3px;border-radius:6px;overflow:hidden}
+.pt-strat .sc-st{background:color-mix(in srgb,var(--c) 30%,#0b1220);border-top:3px solid var(--c);padding:4px 7px;display:flex;justify-content:space-between;gap:6px;font-size:11.5px;min-width:0}
+.pt-strat .sc-st b{white-space:nowrap}.pt-strat .sc-st em{opacity:.75;font-style:normal;white-space:nowrap}
+.pt-strat .sc-n{font-size:12px;opacity:.9;margin-top:5px;line-height:1.4}
