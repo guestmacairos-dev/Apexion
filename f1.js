@@ -1069,6 +1069,7 @@
       <div class="card"><h3>HUD &amp; camera</h3>
         ${row("HUD style", "F1 25: timing tower, lap time top right, round dials. Classic: the old layout", seg("g", "hud", g.hud, [["f125", "F1 25"], ["classic", "Classic"]]))}
         ${row("Race intro", "TV-style opener on the grid: circuit, starting grid, your race. Starting the race skips it", seg("g", "intro", g.intro !== false, [[true, "On"], [false, "Off"]]))}
+        ${row("Name tags", "Position and name over the cars just ahead of you", seg("g", "tags", g.tags !== false, [[true, "On"], [false, "Off"]]))}
         ${row("Proximity arrows", "Red arrows when a car is alongside or behind", seg("g", "arrows", g.arrows, [[true, "On"], [false, "Off"]]))}
         ${row("Car data panel", "Tyre temps and wear, energy, damage, pit (Tab)", seg("g", "mfd", g.mfd, [[true, "On"], [false, "Off"]]))}
         ${row("Mini-map", "", seg("g", "minimap", g.minimap, [[true, "On"], [false, "Off"]]))}

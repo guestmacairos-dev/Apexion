@@ -55,10 +55,11 @@
           <div class="set-row"><div class="grow"><b>Time of day</b><span>Auto: as it's raced (Singapore, Las Vegas, Bahrain… at night)</span></div>${seg("tod", f.tod, [["auto", "Auto"], ["day", "Day"], ["sunset", "Sunset"], ["night", "Night"]])}</div>
           <div class="set-row"><div class="grow"><b>Weather</b><span>${f.wet === "dyn" ? "Rain can arrive, get heavier and dry out during the session" : ""}</span></div>${seg("wet", f.wet, [[false, "Dry"], [true, "Wet"], ["dyn", "Changing"]])}</div></div>
       </div>
-      <div class="row" style="margin-top:14px"><div class="muted">${tr ? `${U.flag(c.nat)} <b>${esc(cname(f.track))}</b> · ${esc(c.place || "")} · ${(tr.len / 1000).toFixed(3)} km` : ""}</div><div class="grow"></div><button class="btn ghost" data-a="fr:opts">Driving settings</button><button class="btn pri" data-a="fr:go">Drive ›</button></div>
+      <div class="row" style="margin-top:14px"><div class="muted">${tr ? `${U.flag(c.nat)} <b>${esc(cname(f.track))}</b> · ${esc(c.place || "")} · ${(tr.len / 1000).toFixed(3)} km` : ""}</div><div class="grow"></div><button class="btn ghost" data-a="fr:opts">Driving settings</button><button class="btn" data-a="ch:open" data-k="f1">🏆 Challenges</button> <button class="btn pri" data-a="fr:go">Drive ›</button></div>
     </div>`, "wide");
     return m;
   }
+  let hook = null; // v50: a challenge in progress gets the result instead of the usual toast
   function go() {
     const f = S(), ts = teams(), t = ts[f.team] || ts[0], T = TR()[f.track]; if (!T) return;
     const did = t.drivers[f.drv] || t.drivers[0], me = D().drivers[did] || { n: "You", ab: "YOU", num: 1 }, L = look(t), lenKm = T.len / 1000;
@@ -69,7 +70,7 @@
     if (PF && PF.asMe && PF.name) { base.driverName = PF.name; base.num = PF.num; } else base.myHelmet = false;
     if (PF && PF.livery.use) base.look = Object.assign({}, base.look, { col: PF.livery.c1, accent: PF.livery.c2, tri: PF.livery.c3, pat: PF.livery.pat }), base.col = PF.livery.c1;
     GP.close();
-    if (f.mode !== "race") { GP.Track.drive(Object.assign(base, { mode: f.mode === "hot" ? "quali" : "practice", max: 3, onDone: r => { if (r && r.best) GP.toast(`Best lap ${fmtT(r.best)} · ${(r.best / r.opt * 100).toFixed(1)}% of perfect`); open(); } })); return; }
+    if (f.mode !== "race") { GP.Track.drive(Object.assign(base, { mode: f.mode === "hot" ? "quali" : "practice", max: 3, onDone: r => { if (hook) { const h = hook; hook = null; h(r); return; } if (r && r.best) GP.toast(`Best lap ${fmtT(r.best)} · ${(r.best / r.opt * 100).toFixed(1)}% of perfect`); open(); } })); return; }
     // quick race: the whole grid, ordered by pace (car and driver), with you where you chose to start
     const full = Math.round(305 / lenKm), laps = f.laps < 1.5 ? Math.max(2, Math.round(full * f.laps)) : f.laps;
     const paceOf = (tm, r) => 90 + (100 - (tm.pace * .65 + r * .35)) * .12 + U.gauss() * .08;
@@ -84,7 +85,7 @@
       const g2 = j >= 0 ? grid.splice(j, 1)[0] : { d: d2, ab: x2.ab || "P2", name: x2.n, col: t2.col, car: t2.car, pace: 90, tyre: "M", ti: Math.min(ts.indexOf(t2), 11), num: x2.num, look: look(t2) };
       g2.mine2 = true; g2.car = t2.car; g2.col = t2.col; g2.look = look(t2); grid.splice(grid.findIndex(g => g.mine) + 1, 0, g2); }
     GP.Track.drive(Object.assign(base, { mode: "race", laps, fullLaps: full, tyre: "M", grid, neutral: f.ai != null ? aiNeutral(f.ai) : NEUTRAL[f.diff] || 1.15, aiLevel: f.ai,
-      onDone: r => { if (r) { const pos = r.order.findIndex(x => x.mine) + 1, mine = r.order.find(x => x.mine); if (f.players === 2) { const p2 = r.order.findIndex(x => x.mine2) + 1; GP.toast(pos < p2 ? `Player 1 wins the battle: P${pos} vs P${p2}` : `Player 2 wins the battle: P${p2} vs P${pos}`); } else GP.toast(mine.out ? "You retired" : pos === 1 ? "🏆 You won!" : `You finished P${pos}`); } open(); } }));
+      onDone: r => { if (hook) { const h = hook; hook = null; h(r); return; } if (r) { const pos = r.order.findIndex(x => x.mine) + 1, mine = r.order.find(x => x.mine); if (f.players === 2) { const p2 = r.order.findIndex(x => x.mine2) + 1; GP.toast(pos < p2 ? `Player 1 wins the battle: P${pos} vs P${p2}` : `Player 2 wins the battle: P${p2} vs P${pos}`); } else GP.toast(mine.out ? "You retired" : pos === 1 ? "🏆 You won!" : `You finished P${pos}`); } open(); } }));
   }
   const fmtT = t => { const m = Math.floor(t / 60), s = t - m * 60; return (m ? m + ":" : "") + (s < 10 && m ? "0" : "") + s.toFixed(3); };
   function open() { draw(); }
@@ -126,5 +127,7 @@
   GP.on("fr:go", () => go());
   document.addEventListener("change", e => { if (e.target.dataset && e.target.dataset.fr === "year") { const f = S(); f.year = +e.target.value; f.team = 0; f.drv = 0; save(); draw(); } });
   document.addEventListener("input", e => { if (e.target.dataset && e.target.dataset.fr === "q") { S().q = e.target.value; save(); const pos = e.target.selectionStart; draw(); const i = document.querySelector('[data-fr="q"]'); if (i) { i.focus(); i.setSelectionRange(pos, pos); } } });
-  GP.FreeRoam = { open };
+  // v50 challenges: run a quick race or hot lap with preset options, hand the result over, then put your own settings back
+  function challenge(over, done) { const f = S(), keep = JSON.parse(JSON.stringify(f)); Object.assign(f, over); hook = r => { GP.settings().fr = keep; save(); done(r); }; go(); }
+  GP.FreeRoam = { open, challenge };
 })();

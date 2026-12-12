@@ -59,7 +59,7 @@
           <div class="ko-opt"><div class="lbl">Kick-off time</div><div class="row">${chip("", "tod", "auto", "Auto")}${chip("", "tod", "day", "Afternoon")}${chip("", "tod", "night", "Under the lights")}</div></div>
           <div class="ko-opt"><div class="lbl">Kits</div><div class="row wrap"><span class="dim" style="font-size:12px">Home</span>${chip("", "kitH", "home", "Home")}${chip("", "kitH", "away", "Change")}<span class="dim" style="font-size:12px;margin-left:6px">Away</span>${chip("", "kitA", "auto", "Auto")}${chip("", "kitA", "home", "Home")}${chip("", "kitA", "away", "Change")}</div></div>
           <div class="row" style="gap:8px;justify-content:center"><button class="btn" data-a="ko:rand">🎲 Random match</button><button class="btn" data-a="ko:swap">⇄ Swap</button></div>
-          <button class="pt-go ko-go" data-a="ko:go">KICK OFF ›</button>
+          <button class="btn ko-ch" data-a="ch:open" data-k="fb">🏆 Challenges</button><button class="pt-go ko-go" data-a="ko:go">KICK OFF ›</button>
           <div class="dim" style="font-size:12px;text-align:center">Camera, controls and sound are the same as career matches. Press C in a match to change camera.</div>
         </div>
         ${sidePanel(A, 1)}
@@ -82,16 +82,17 @@
   GP.on("ko:again", () => go());
   GP.on("ko:swapgo", () => { const f = S(); f.mine = 1 - f.mine; save(); go(); });
 
+  let hook = null, extra = null; // v50 challenges
   function go() {
     const f = ensure(), H = team(0), A = team(1); if (!H || !A || H.players.length < 11 || A.players.length < 11) { GP.toast("One of those squads is too small to play"); return; }
     const K = kits(H, A), night = f.tod === "night" ? true : f.tod === "day" ? false : (H.rep || 0) + (A.rep || 0) > 170 || Math.random() < .35;
     const L = D().leagues.find(l => l.id === H.lg), same = H.lg === A.lg;
     GP.close();
     GP.Play.match({
-      home: { n: H.n, kit: K.h, gk: K.hg, players: H.players }, away: { n: A.n, kit: K.a, gk: K.ag, players: A.players },
+      home: { n: H.n, kit: K.h, gk: K.hg, players: H.players, bench: H.bench }, away: { n: A.n, kit: K.a, gk: K.ag, players: A.players, bench: A.bench },
       mine: f.mine, diff: f.diff, mins: f.mins, comp: same && L ? L.n : "Friendly", lg: same ? H.lg : "", night, leaveLabel: "Leave match", doneLabel: "Continue",
-      onDone: res => result(H, A, res)
-    });
+      onDone: res => { if (hook) { const h = hook; hook = null; h(res, H, A); return; } result(H, A, res); }, ...(extra || {})
+    }); extra = null;
   }
   function result(H, A, res) {
     const f = S(), my = f.mine === 0 ? res.hg : res.ag, op = f.mine === 0 ? res.ag : res.hg, out = my > op ? "w" : my < op ? "l" : "d";
@@ -106,5 +107,8 @@
       <div class="row wrap" style="justify-content:center;gap:8px;margin-top:14px"><button class="btn pri" data-a="ko:again">Rematch</button><button class="btn" data-a="ko:swapgo">Swap sides and play</button><button class="btn" data-a="ko:open">Change teams</button><button class="btn ghost" data-a="gp:close">Done</button></div>
       <div class="dim" style="text-align:center;font-size:12px;margin-top:8px">Kick-off record: ${f.rec.w}W ${f.rec.d}D ${f.rec.l}L</div></div>`);
   }
-  GP.Kickoff = { open: draw };
+  // v50 challenges: preset teams/options (and start score/minute), hand the result over, then restore your settings
+  function challenge(over, matchOpts, done) { const f = S(), keep = JSON.parse(JSON.stringify(f)); Object.assign(f, over); extra = matchOpts || null; hook = (res, H, A) => { GP.settings().ko = keep; save(); done(res, H, A); }; go(); }
+  const strongest = lg => { const L = clubsOf(lg || "ENG1"); return L && L[0]; };
+  GP.Kickoff = { open: draw, challenge, clubsOf: lg => clubsOf(lg) };
 })();

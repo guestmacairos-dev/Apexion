@@ -27,6 +27,17 @@
   // v48 game-state tactics (AI-run teams only): chasing the game late on, the whole shape pushes up; protecting a lead, it sits deeper
   // v49 team style (AI-run teams): from the XI's average rating against the opponent's. Stronger sides play on the front
   // foot (higher line, more runs in behind), weaker ones sit in a low block and pick their moments. Your own team is yours.
+  // v50 tactical identity (AI-run teams): each club plays one way, from its name, so it's the same every match.
+  const IDS = { poss: { n: "Possession", shoot: .8, range: .85, runner: .4, cross: .35, fw: .2, dw: .09, max: 34, hold: 1.8, width: 0, lineOff: 0, lineOn: 0, runs: .9 },
+    press: { n: "High press", shoot: 1, range: 1, runner: .55, cross: .5, fw: .32, dw: .04, max: 42, hold: 1, width: 0, lineOff: .045, lineOn: .01, runs: 1 },
+    counter: { n: "Counter-attack", shoot: 1.1, range: 1.05, runner: .78, cross: .45, fw: .45, dw: .03, max: 46, hold: .7, width: 0, lineOff: -.04, lineOn: 0, runs: 1.5 },
+    direct: { n: "Direct", shoot: 1.25, range: 1.15, runner: .65, cross: .6, fw: .5, dw: .01, max: 55, hold: .6, width: 0, lineOff: 0, lineOn: .01, runs: 1.2 },
+    wide: { n: "Wide play", shoot: .95, range: .95, runner: .5, cross: .85, fw: .3, dw: .04, max: 44, hold: 1, width: 7, lineOff: 0, lineOn: 0, runs: 1 } }, ID_K = Object.keys(IDS), ID_NONE = { n: "", shoot: 1, range: 1, runner: .55, cross: .5, fw: .32, dw: .04, max: 42, hold: 1, width: 0, lineOff: 0, lineOn: 0, runs: 1 };
+  function idOf(t) {
+    if (t === S.mine && !S.auto) return ID_NONE;
+    if (!S.ident) S.ident = [0, 1].map(i => { if (S.opts.ident && S.opts.ident[i]) return S.opts.ident[i]; let h = 7; String(S.T[i].n || i).split("").forEach(ch => h = (h * 31 + ch.charCodeAt(0)) % 10007); return ID_K[h % ID_K.length]; });
+    return IDS[S.ident[t]] || ID_NONE;
+  }
   function styleOf(t) {
     if (!S.style) { const avg = T => T.reduce((a, p) => a + (p.o || 65), 0) / Math.max(1, T.length), a0 = avg(S.teams[0]), a1 = avg(S.teams[1]);
       S.style = [a0 - a1, a1 - a0].map(df => df >= 3 ? { k: "front", n: "On the front foot", line: .035, runs: 1.3 } : df <= -3 ? { k: "block", n: "Low block, counter-attacks", line: -.035, runs: .75 } : { k: "bal", n: "Balanced", line: 0, runs: 1 }); }
@@ -34,7 +45,7 @@
   }
   function tacShift(t) {
     if (S.phase !== "play" || (t === S.mine && !S.auto)) return 0;
-    return styleOf(t).line + tacGame(t);
+    const I = idOf(t); return styleOf(t).line + tacGame(t) + (S.poss === t ? I.lineOn : I.lineOff);
   }
   function tacGame(t) { const min = S.playT / (S.mins * 60) * 90, diff = S.score[t] - S.score[1 - t];
     const sh = diff < 0 && min > 60 ? (min > 80 ? .09 : .06) : diff > 0 && min > 70 ? -.05 : 0;
@@ -50,7 +61,7 @@
   // stamina: sprinting drains it; a tired player is slower
   const staMul = p => p.sta > .45 ? 1 : .8 + p.sta * .45;
   function steer(p, vx, vy, dt, run, me) {
-    const ag = .86 + (p.o - 50) * .006, hasB = S.ball.owner === p, gkb = p.gk && run;
+    const ag = (.86 + (p.o - 50) * .006) * fitMul(p), hasB = S.ball.owner === p, gkb = p.gk && run;
     const acc = (me ? 14 : 10) * ag * (hasB ? .85 : 1) * (gkb ? 2.6 : 1), dec = (me ? 21 : 16) * (gkb ? 1.8 : 1);
     const cs = hyp(p.vx, p.vy), dvx = vx - p.vx, dvy = vy - p.vy; let ox = 0, oy = 0, par = 0, perp = 0;
     if (cs < .3) { const L = hyp(dvx, dvy), m = Math.min(L, acc * dt); if (L > 1e-6) { ox = dvx / L * m; oy = dvy / L * m; } par = m / Math.max(dt, 1e-4) / acc; }
@@ -65,7 +76,10 @@
     // body lean for the animation: into turns, forward when accelerating, back when braking
     const k = Math.min(1, dt * 7); p.lean = (p.lean || 0) + (U.clamp(perp, -1, 1) * Math.min(1, cs / 4) - (p.lean || 0)) * k; p.fwd = (p.fwd || 0) + (U.clamp(par, -1, 1) - (p.fwd || 0)) * k;
   }
-  function speedOf(p) { return (5.6 + (p.o - 50) * .042) * (p.t === S.mine ? S.D.me : S.D.ai) * staMul(p); }
+  // v50 fatigue: p.fit runs from 1 (fresh) down over the match; a tired player is slower, turns slower, passes worse and
+  // reacts later. Sprinting tires faster; better players last longer; keepers barely tire. Substitutes come on fresh.
+  const fitMul = p => 1 - (1 - (p.fit == null ? 1 : p.fit)) * .3;
+  function speedOf(p) { return (5.6 + (p.o - 50) * .042) * (p.t === S.mine ? S.D.me : S.D.ai) * staMul(p) * fitMul(p); }
   function place(kickTeam) {
     S.all.forEach(p => {
       let [x, y] = basePos(p); const d = dir(p.t);
@@ -102,9 +116,10 @@
     tx = U.clamp(tx, 1, PL - 1); ty = U.clamp(ty, 1, PW - 1);
     const dist = hyp(tx - b.x, ty - b.y), lofted = loft || dist > 32 || setKind === "corner" || setKind === "gk";
     const cross = lofted && inBox(tx, ty, 1 - p.t);
+    if (S.stats) { S.stats.cr = S.stats.cr || [0, 0]; S.stats.lb = S.stats.lb || [0, 0]; S.stats.pd = S.stats.pd || [0, 0]; if (cross) S.stats.cr[p.t]++; if (dist > 30) S.stats.lb[p.t]++; S.stats.pd[p.t] += dist; } // v50: crosses, long balls, pass distance
     // v49: accuracy also depends on pressure (an opponent within 2.5 m), how fast the passer is running, and through balls
     const [, pd] = nearestTo(S.teams[1 - p.t], p.x, p.y), press = pd < 2.5 ? 1 + (2.5 - pd) / 2.5 * .8 : 1, run = 1 + Math.min(1, hyp(p.vx, p.vy) / 8) * .35;
-    let ang = Math.atan2(ty - b.y, tx - b.x) + U.gauss() * ((100 - p.o) * .0011 + .008) * (lofted ? 1.6 : 1) * press * run * (through ? 1.2 : 1);
+    let ang = Math.atan2(ty - b.y, tx - b.x) + U.gauss() * ((100 - p.o) * .0011 + .008) * (lofted ? 1.6 : 1) * press * run * (through ? 1.2 : 1) * (1 + (1 - (p.fit == null ? 1 : p.fit)) * 1.2);
     let v, vz = 0;
     let g = 9.81;
     if (lofted) { const T = U.clamp(dist / 17, .9, 2.4), zEnd = cross ? 1.9 : .3; g = cross ? 9.3 : 8.5; v = (Math.exp(AIRK * dist) - 1) / (AIRK * T); vz = (zEnd + .5 * g * T * T) / T; }
@@ -178,12 +193,13 @@
     // forwards make runs (curved, wide and in behind); full-backs overlap on the ball side; defenders hold a deep line
     if (poss && isAtt(p.pos)) { x += d * (6 + Math.sin(S.time * .6 + p.i * 1.7) * 5); y += Math.cos(S.time * .5 + p.i) * 4 + (y - PW / 2) * .15; }
     if (poss && /LB|RB/.test(p.pos) && Math.abs(b.y - y) < 25) x += d * 8;
+    if (poss && /LW|RW|LM|RM/.test(p.pos) && idOf(p.t).width) y = U.clamp(y + (y < PW / 2 ? -1 : 1) * idOf(p.t).width, 2, PW - 2); // v50 wide play: wingers hug the touchline
     if (!poss && !isAtt(p.pos)) { const gs = d > 0 ? Math.min(x, b.x - 2) : Math.max(x, b.x + 2); x = x * .4 + gs * .6; }
     p.hurry = false; const o = b.owner, live = S.phase === "play";
     // attackers time runs in behind the line: they start onside and go when the man on the ball can see them
     if (poss && live && o && o !== p && isAtt(p.pos)) {
       const ln = S.line[p.t];
-      if (!(p.runT > S.time) && S.time > (p.runCd || 0) && p.x * d <= ln - .3 && (o.x - ownX(p.t)) * d > 30 && Math.random() < .012 * (p.o / 75) * styleOf(p.t).runs) { p.runT = S.time + 2.4 + Math.random(); p.runY = U.clamp(p.y + (PW / 2 - p.y) * .35 + rnd(-6, 6), 6, PW - 6); p.runCd = S.time + 4 + Math.random() * 4; }
+      if (!(p.runT > S.time) && S.time > (p.runCd || 0) && p.x * d <= ln - .3 && (o.x - ownX(p.t)) * d > 30 && Math.random() < .012 * (p.o / 75) * styleOf(p.t).runs * idOf(p.t).runs) { p.runT = S.time + 2.4 + Math.random(); p.runY = U.clamp(p.y + (PW / 2 - p.y) * .35 + rnd(-6, 6), 6, PW - 6); p.runCd = S.time + 4 + Math.random() * 4; }
       if (p.runT > S.time) { const gl = goalX(p.t); x = (Math.min(ln + 10, gl * d - 4)) * d; y = p.runY; p.hurry = true; }
     } else if (p.runT > S.time && (!poss || o === p)) p.runT = 0;
     // midfielders show for the ball: an angle to either side of the man on it
@@ -233,7 +249,7 @@
       return [0, 0];
     }
     if (p.think <= 0) {
-      p.think = (.22 + Math.random() * .3) * (1.15 - (p.o - 50) / 120);
+      p.think = (.22 + Math.random() * .3) * (1.15 - (p.o - 50) / 120) * (1 + (1 - (p.fit == null ? 1 : p.fit)) * .6);
       if (S.phase === "kick" || S.phase === "set") {
         if (p.t === S.mine && p === S.ctrl && !S.auto && S.setT < 8) return [0, 0]; // your kick-off / set piece: you take it
         if (S.setT > (S.phase === "kick" ? .9 : S.set === "pen" ? 1.6 : 1.1)) {
@@ -245,13 +261,13 @@
         return [0, 0];
       }
       const angOk = Math.abs(PW / 2 - p.y) < 16 + (30 - dg) * .3;
-      if (dg < 28 && angOk && Math.random() < .4 + (28 - dg) * .03) { shoot(p, U.gauss() * 2.2, U.clamp(.45 + Math.random() * .4 + (dg - 15) * .01, .3, .95), dg > 14 && Math.random() < .35); return [0, 0]; }
+      const I = idOf(p.t); if (dg < 28 * I.range && angOk && Math.random() < (.4 + (28 - dg) * .03) * I.shoot) { shoot(p, U.gauss() * 2.2, U.clamp(.45 + Math.random() * .4 + (dg - 15) * .01, .3, .95), dg > 14 && Math.random() < .35); return [0, 0]; }
       const runner = S.teams[p.t].find(q => q.runT > S.time && q !== p && (q.x - p.x) * d > 3 && q.x * d <= S.line[p.t] + .2 && openness(p, q) > 1.2 && hyp(q.x - p.x, q.y - p.y) < 40);
-      if (runner && Math.random() < .55) { passTo(p, runner, true); comm(`${p.short} looks for ${runner.short}'s run…`); return [0, 0]; }
+      if (runner && Math.random() < I.runner) { passTo(p, runner, true); comm(`${p.short} looks for ${runner.short}'s run…`); return [0, 0]; }
       const tg = bestPass(p), space = !no || nd > 5 || (no.x - p.x) * d < 0;
       // crosses from wide areas near the box
-      if (Math.abs(gx - p.x) < 25 && Math.abs(p.y - PW / 2) > 20 && Math.random() < .5) { const c = bestPass(p, true); if (c && inBox(c.x, c.y, 1 - p.t)) { passTo(p, c, false, true); return [0, 0]; } }
-      if (tg && (nd < 2.6 || (!space && Math.random() < .2 && openness(p, tg) > 4) || (dg > 45 && Math.random() < .12))) { passTo(p, tg, Math.random() < .3 && isAtt(tg.pos)); return [0, 0]; }
+      if (Math.abs(gx - p.x) < (I.width ? 34 : 25) && Math.abs(p.y - PW / 2) > (I.width ? 13 : 20) && Math.random() < I.cross) { const c = bestPass(p, true); if (c && inBox(c.x, c.y, 1 - p.t)) { passTo(p, c, false, true); return [0, 0]; } }
+      if (tg && (nd < 2.6 || (!space && Math.random() < .2 * I.hold && openness(p, tg) > 4) || (dg > 45 && Math.random() < .12 * (I === IDS.direct ? 2.5 : I === IDS.poss ? 1.6 : 1)))) { passTo(p, tg, Math.random() < .3 && isAtt(tg.pos)); return [0, 0]; }
       let ux = gx - p.x, uy = PW / 2 - p.y; const L = hyp(ux, uy) || 1; ux /= L; uy /= L;
       if (no && nd < 6) { const ax = p.x - no.x, ay = p.y - no.y, aL = hyp(ax, ay) || 1; ux += ax / aL * (6 - nd) * .18; uy += ay / aL * (6 - nd) * .3; }
       if (p.y < 4) uy += .5; if (p.y > PW - 4) uy -= .5;
@@ -261,13 +277,13 @@
     const sp = speedOf(p) * .9; return [p.dx * sp, p.dy * sp];
   }
   function bestPass(p, cross) {
-    const d = dir(p.t); let best = null, bs = -1e9;
+    const d = dir(p.t), I = idOf(p.t); let best = null, bs = -1e9;
     S.teams[p.t].forEach(q => {
       if (q === p || q.gk) return;
-      const dist = hyp(q.x - p.x, q.y - p.y); if (dist < 5 || dist > (cross ? 50 : 42)) return;
+      const dist = hyp(q.x - p.x, q.y - p.y); if (dist < 5 || dist > (cross ? 50 : I.max)) return;
       const fw = (q.x - p.x) * d, op = openness(p, q); if (op < (cross ? 1 : 1.6)) return;
       const box = cross && inBox(q.x, q.y, 1 - p.t) ? 10 : 0, fin = Math.abs(q.x - goalX(p.t)) < 30 ? 2.5 : 0;
-      const sc = fw * .32 + Math.min(op, 7) * 1.1 - dist * .04 + box + fin + Math.random() * 1.5;
+      const sc = fw * I.fw + Math.min(op, 7) * 1.1 - dist * I.dw + box + fin + Math.random() * 1.5;
       if (sc > bs) { bs = sc; best = q; }
     });
     return best;
@@ -324,9 +340,39 @@
   }
 
   // ---------- one physics step ----------
+  // v50 substitutions: 5 per side. Your subs are picked from the pause menu and made at the next break in play; the AI
+  // replaces tired players from the hour mark and, chasing a game late on, brings on an attacker. The substitute takes
+  // the player's place in the formation and comes on fresh; the model is rebuilt with his own name and number.
+  const SUBS_MAX = 5, ATT = /ST|LW|RW|AM|CF/;
+  function doSub(t, outP, inB) {
+    if (!outP || !inB || S.subs[t] >= SUBS_MAX || outP.t !== t || S.offIds.has(inB.id) || S.offIds.has(outP.id) || S.teams[t].some(p => p.id === inB.id)) return false;
+    const minute = Math.min(90, Math.floor(dispMin())), outN = outP.n, outId = outP.id;
+    S.offIds.add(outId); S.bench[t] = S.bench[t].filter(b => b !== inB); S.subs[t]++;
+    Object.assign(outP, { id: inB.id, n: inB.n, short: inB.n.split(" ").slice(-1)[0], o: inB.o, num: inB.num, sta: 1, fit: 1, cd: 0, recv: null, slide: 0, stun: 0, runT: 0, hold: 0, x: MID + (Math.random() - .5) * 6, y: -1.5, vx: 0, vy: 0 });
+    if (S.ball.owner === outP) S.ball.owner = null;
+    S.subLog.push({ side: t === 0 ? "h" : "a", out: outId, in: inB.id, m: minute });
+    try { l3(`<div class="subx">⇄</div><div class="who"><i style="background:${S.T[t].kit[0]}"></i><div><b>${U.esc(inB.n)}</b><span>on for ${U.esc(outN)} · ${minute}'</span></div></div>`, 3.5); } catch (e) { }
+    try { const V = S.V, i = S.everyone.indexOf(outP); if (V && V.real && V.players && V.players[i] && GP.Real.player) { const T = S.T[t], kit = outP.gk ? { shirt: T.gk, shorts: "#111827", socks: T.gk, gk: true } : { shirt: T.kit[0], shorts: T.kit[1], socks: T.kit[0] }, nP = GP.Real.player(outP, kit);
+      if (nP) { V.scene.remove(V.players[i].root); V.scene.add(nP.root); V.players[i] = nP; if (V.meshes) V.meshes[i] = nP; } } } catch (e) { }
+    return true;
+  }
+  function subTick() {
+    if (S.phase !== "play" && S.subQ.length) { S.subQ.splice(0).forEach(q => doSub(q.t, q.out, q.in)); try { if (S.paused) subPanel(); } catch (e) { } }
+    if (S.phase !== "play" || S.time < (S.subNext || 0)) return; S.subNext = S.time + 2;
+    const min = dispMin(); if (min < 58) return;
+    [0, 1].forEach(t => { if ((t === S.mine && !S.auto) || S.subQ.some(q => q.t === t) || S.subs[t] >= Math.min(SUBS_MAX, min < 70 ? 2 : min < 80 ? 4 : 5) || !S.bench[t].length) return; // one pending AI sub at a time
+      const T = S.teams[t], behind = S.score[t] < S.score[1 - t];
+      if (behind && min > 70 && !S.tacSub) { const d = T.filter(p => !p.gk && /CB|DM|LB|RB/.test(p.pos)).sort((a, b) => a.fit - b.fit)[0], a = S.bench[t].filter(b => ATT.test(b.pos)).sort((x, y) => y.o - x.o)[0];
+        if (d && a) { S.tacSub = true; S.subQ.push({ t, out: d, in: a }); return; } }
+      const tired = T.filter(p => !p.gk && (p.fit == null ? 1 : p.fit) < .82).sort((a, b) => a.fit - b.fit)[0]; if (!tired) return;
+      const grp = q => /GK/.test(q) ? "g" : /CB|LB|RB|WB/.test(q) ? "d" : ATT.test(q) ? "a" : "m", same = S.bench[t].filter(b => grp(b.pos) === grp(tired.pos)).sort((x, y) => y.o - x.o)[0] || S.bench[t].filter(b => b.pos !== "GK").sort((x, y) => y.o - x.o)[0];
+      if (same) S.subQ.push({ t, out: tired, in: same }); });
+  }
   function update(dt) {
     S.time += dt; S.flash && S.flash.until < S.time && (S.flash = null);
     if (S.phase === "ready" || S.phase === "ft" || S.paused) return;
+    if (S.phase === "walkout") { S.woT += dt; S.all.forEach(p => { if (S.woT < 2.6) { p.y += p.vy * dt; p.leg += .95 * dt * 2.4; } else p.vy = 0; }); if (S.woT > 5) endWalkout(); return; }
+    if (S.subQ) subTick();
     if (S.phase === "replay") { S.rp.t += dt * .5; if (S.rp.t * 30 >= S.rp.f.length - 1) endReplay(); return; }
     if (S.phase === "goal" || S.phase === "ht") {
       S.wait -= dt;
@@ -337,7 +383,7 @@
         p.x += p.vx * dt; p.y += p.vy * dt; const s = hyp(p.vx, p.vy); if (s > .4) p.h = Math.atan2(p.vy, p.vx); p.leg += s * dt * 2.4;
       });
       ballPhys(dt, true);
-      if (S.wait <= 0) { if (S.phase === "ht") { S.half = 2; banner(""); place(1); S.all.forEach(p => p.sta = Math.min(1, p.sta + .35)); } else startReplay(); }
+      if (S.wait <= 0) { if (S.phase === "ht") { S.half = 2; banner(""); place(1); S.all.forEach(p => { p.sta = Math.min(1, p.sta + .35); p.fit = Math.min(1, (p.fit == null ? 1 : p.fit) + .04); }); } else startReplay(); }
       return;
     }
     if (S.phase === "play" || S.phase === "set") { S.playT += dt; S.stats.pos[S.poss] += dt; }
@@ -393,6 +439,7 @@
       }
       if (p.stun > 0 && p.slide <= 0) { vx *= .25; vy *= .25; }
       p.sta = U.clamp(p.sta + (run && hyp(vx, vy) > 5 ? -.06 : .02) * dt, .05, 1);
+      if (S.phase === "play") p.fit = Math.max(.55, (p.fit == null ? 1 : p.fit) - dt / (S.mins * 60) * (.28 * (1.2 - (p.o - 60) * .006) + (run && hyp(vx, vy) > 5 ? .45 : 0)) * (p.gk ? .3 : 1));
       if (p.slide > 0) { p.vx = vx; p.vy = vy; } else steer(p, vx, vy, dt, run, p === me);
       p.x = U.clamp(p.x + p.vx * dt, -3, PL + 3); p.y = U.clamp(p.y + p.vy * dt, -3, PW + 3);
       const s = hyp(p.vx, p.vy), face = a => { let dh = a - p.h; while (dh > Math.PI) dh -= 2 * Math.PI; while (dh < -Math.PI) dh += 2 * Math.PI; return dh; };
@@ -747,6 +794,9 @@
       else if (u < .72) { camera.fov = 40; camera.position.set(s * (PL / 2 + 7), 4, (lz >= 0 ? -1 : 1) * 15 + lz * .5); camera.lookAt(lx, 1, lz); }
       else { camera.fov = 28; camera.position.set(lx - s * 9, 2.4, lz - (lz >= 0 ? 1 : -1) * 13); camera.lookAt(lx, 1.1, lz); }
       if (V.rpLab) { const lab = u < .38 ? "REPLAY" : u < .72 ? "REPLAY · REVERSE ANGLE" : "REPLAY · CLOSE-UP"; if (V.rpLab.textContent !== lab) V.rpLab.textContent = lab; }
+    } else if (S.phase === "walkout") {
+      // v50 walk-out camera: low, in front of the two lines, drifting along them
+      const t = S.woT || 0, cx = -9 + t * 3.4; camera.fov = 38; camera.position.set(cx, 1.75, 7.5 - t * .5); camera.lookAt(cx + 2.5, 1.35, -1.5);
     } else if (S.phase === "goal" && S.scorer && !(GP.reduceMotion && GP.reduceMotion())) {
       // v48 celebration camera: a slow, low orbit around the scorer before the replay
       const sx = S.scorer.x - MID, sz = S.scorer.y - PW / 2, a = (V.celA = (V.celA == null || S.time - (V.celT || 0) > 1 ? Math.atan2(PW / 2 + 30 - sz, 0) : V.celA) + fdt * .35); V.celT = S.time;
@@ -1049,7 +1099,7 @@
     stick.addEventListener("pointerup", up); stick.addEventListener("pointercancel", up);
     el.querySelectorAll("[data-t]").forEach(bn => {
       const a = bn.dataset.t;
-      bn.addEventListener("pointerdown", e => { e.preventDefault(); audioOn(); bn.classList.add("on"); if (a === "sprint") keys.sprint = true; else press(S.phase === "ready" ? "start" : a); });
+      bn.addEventListener("pointerdown", e => { e.preventDefault(); audioOn(); bn.classList.add("on"); if (a === "sprint") keys.sprint = true; else press(S.phase === "ready" || S.phase === "walkout" ? "start" : a); });
       const off = e => { if (!bn.classList.contains("on")) return; bn.classList.remove("on"); if (a === "sprint") keys.sprint = false; else release(a); };
       bn.addEventListener("pointerup", off); bn.addEventListener("pointercancel", off); bn.addEventListener("pointerleave", off);
     });
@@ -1058,8 +1108,8 @@
   // ---------- input (keyboard and controller share these actions) ----------
   function press(a) {
     if (!S) return;
-    if (a === "start") { if (S.phase === "ready") begin(); else if (S.phase === "replay") endReplay(); return; }
-    if (a === "pause") { if (S.phase !== "ready") { S.paused = !S.paused; banner(S.paused ? "Paused" : ""); } return; }
+    if (a === "start") { if (S.phase === "ready" || S.phase === "walkout") begin(); else if (S.phase === "replay") endReplay(); return; }
+    if (a === "pause") { if (S.phase !== "ready") { S.paused = !S.paused; banner(S.paused ? "Paused" : ""); if (S.paused) subPanel(); else centre(""); } return; }
     if (a === "cam") { const order = ["pro", "tv", "goal"]; S.view = order[(order.indexOf(S.view) + 1) % 3]; try { GP.settings().fbCam = S.view; GP.saveSettings(); } catch (e) { } syncBar(); toast(CAMN[S.view], "", 1.2); return; }
     if (S.phase === "replay" && (a === "pass" || a === "shoot")) { endReplay(); return; }
     if (S.paused || S.phase === "ft" || S.phase === "goal" || S.phase === "ht" || S.phase === "ready" || S.phase === "replay") return;
@@ -1106,7 +1156,7 @@
     if (!S) return;
     const k = KEY[e.code]; if (k) { keys[k] = true; e.preventDefault(); }
     if (e.repeat) return;
-    if (S.phase === "ready" && (e.code === "Space" || e.code === "Enter")) { e.preventDefault(); press("start"); return; }
+    if ((S.phase === "ready" || S.phase === "walkout") && (e.code === "Space" || e.code === "Enter")) { e.preventDefault(); press("start"); return; }
     if (e.code === "KeyM") { S.muted = !S.muted; if (S.au) S.au.out.gain.value = S.muted ? 0 : .5 * VOLM(); return; }
     if (KEYACT[e.code]) { e.preventDefault(); press(KEYACT[e.code]); }
   });
@@ -1145,6 +1195,11 @@
       cards: {}, cardLog: [], rec: [], line: [MID, MID], add: [1 + (Math.random() * 3 | 0), 2 + (Math.random() * 4 | 0)],
       ball: { x: MID, y: PW / 2, z: 0, vx: 0, vy: 0, vz: 0, owner: null, spin: 0, cv: 0 }, view: (["pro", "tv", "goal"].includes(GP.settings().fbCam) ? GP.settings().fbCam : "pro"), dbg: { give: 0, turn: 0, tk: 0, tkw: 0 }, idle: 0, u: [0, 0], charge: null };
     S.teams = [mkTeam(0, opts.home), mkTeam(1, opts.away)]; S.all = S.teams[0].concat(S.teams[1]); S.everyone = S.all.slice();
+    // v50 challenges: a match can start from a given score and minute (e.g. 0-1 down with 20 minutes left)
+    if (opts.startScore) S.score = opts.startScore.slice(0, 2);
+    if (opts.startMin) { const m0 = U.clamp(opts.startMin, 1, 88); if (m0 >= 45) { S.half = 2; S.playT = (m0 + S.add[0]) / 90 * S.mins * 60; } else S.playT = m0 / 90 * S.mins * 60; S.startMin = m0; }
+    S.all.forEach(p => p.fit = 1 - (opts.startMin ? Math.min(.15, opts.startMin / 90 * .15) : 0)); S.subs = [0, 0]; S.subLog = []; S.subQ = []; S.offIds = new Set(); S.subPick = null;
+    S.bench = [opts.home, opts.away].map((T, t) => { const used = new Set(S.teams[t].map(p => p.num)); let n = 12; return (T.bench || []).filter(b => b && b.id && !S.teams[t].some(p => p.id === b.id)).slice(0, 9).map(b => { while (used.has(n)) n++; used.add(n); return { id: b.id, n: b.n, pos: b.pos || "CM", o: b.o || 65, num: n }; }); });
     place(0); S.phase = "ready";
     const md = GP.modal(`<div class="pt-wrap pm">
         <canvas id="pm3" class="pt-layer"></canvas><canvas id="pm2" class="pt-layer"></canvas>
@@ -1173,7 +1228,7 @@
     const xi = t => S.teams[t].slice().sort((p, q) => (p.gk ? -1 : q.gk ? 1 : 0) || p.num - q.num).map(p => `<div><b>${p.num}</b><span>${U.esc(p.n)}</span><em>${p.pos}</em></div>`).join("");
     const touch = (() => { try { return matchMedia("(pointer: coarse)").matches; } catch (e) { return false; } })();
     centre(`<div class="pm-intro th-${theme(opts)}"><div class="hd"><span>${U.esc(opts.comp || "Match")}</span><span>${S.night ? "Under the lights" : "Matchday"} · ${S.mins} min · ${(GP.DIFF[opts.diff] || GP.DIFF.normal).n}</span></div>
-      <div class="teams"><div class="col"><div class="nm" style="--k:${opts.home.kit[0]}">${U.esc(opts.home.n)}${S.mine === 0 ? " <small>YOU</small>" : ""}</div>${S.mine !== 0 ? `<div class="sty">${styleOf(0).n}</div>` : ""}${xi(0)}</div><div class="vs">${formSvg() || "V"}</div><div class="col"><div class="nm" style="--k:${opts.away.kit[0]}">${U.esc(opts.away.n)}${S.mine === 1 ? " <small>YOU</small>" : ""}</div>${S.mine !== 1 ? `<div class="sty">${styleOf(1).n}</div>` : ""}${xi(1)}</div></div>
+      <div class="teams"><div class="col"><div class="nm" style="--k:${opts.home.kit[0]}">${U.esc(opts.home.n)}${S.mine === 0 ? " <small>YOU</small>" : ""}</div>${S.mine !== 0 ? `<div class="sty">${styleOf(0).n} · ${idOf(0).n}</div>` : ""}${xi(0)}</div><div class="vs">${formSvg() || "V"}</div><div class="col"><div class="nm" style="--k:${opts.away.kit[0]}">${U.esc(opts.away.n)}${S.mine === 1 ? " <small>YOU</small>" : ""}</div>${S.mine !== 1 ? `<div class="sty">${styleOf(1).n} · ${idOf(1).n}</div>` : ""}${xi(1)}</div></div>
       ${touch ? `<div class="keys">Left thumb: move · right side: pass, shoot, cross, through, sprint and switch. Hold Pass or Shoot for more power.</div>` : `<div class="keys"><span><kbd>WASD</kbd> move</span><span><kbd>Space</kbd> pass · tackle (hold = harder)</span><span><kbd>K</kbd> shoot · slide</span><span><kbd>L</kbd> through</span><span><kbd>I</kbd> cross</span><span><kbd>Shift</kbd> sprint</span><span><kbd>C</kbd> camera</span><span>🎮 controller works</span></div>`}
       <button class="pt-go" data-a="pm:begin">${touch ? "Tap to kick off" : "Press Space to kick off"}</button></div>`);
     S.beginLabel = touch ? "Tap to kick off" : "Press Space to kick off";
@@ -1201,18 +1256,47 @@
   const abbr = n => n.replace(/^(FC|AFC|AC|AS|SS|SSC|RC|RCD|CF|SL|SC|VfB|VfL|TSG|1\.)\s+/i, "").slice(0, 3).toUpperCase();
   function txtOn(hex) { const v = parseInt((hex || "#000").slice(1), 16), r = v >> 16, g = v >> 8 & 255, b = v & 255; return r * .3 + g * .59 + b * .11 > 150 ? "#0b1220" : "#fff"; }
   const loadingPlayers = () => !!(S && S.waitGLB && !S.noReal && GP.Real && !GP.Real.playerReady());
-  function begin() { if (!S || S.phase !== "ready") return; if (loadingPlayers()) { toast("Loading the players…", "", 1.2); return; } /* the 3D players are still downloading */ centre(""); audioOn(); sfx("whistle", 1); S.phase = "kick"; S.setT = 0; }
+  // v50 walk-out: the two teams walk out side by side towards the main-stand camera, camera flashes in the stands, then
+  // the usual kick-off. About 5 s; Space / tap skips it. Off with reduced motion, in the 2D view and with Settings › Walk-out off.
+  function begin() {
+    if (!S) return; if (S.phase === "walkout") { endWalkout(); return; } if (S.phase !== "ready") return;
+    if (loadingPlayers()) { toast("Loading the players…", "", 1.2); return; } /* the 3D players are still downloading */
+    centre(""); audioOn();
+    const wantWO = S.V && S.V.real && !S.opts.startMin && GP.settings().fbWalkout !== false && !(GP.reduceMotion && GP.reduceMotion());
+    if (wantWO) { S.phase = "walkout"; S.woT = 0; S.all.forEach(p => { p.wx = p.x; p.wy = p.y; });
+      [0, 1].forEach(t => S.teams[t].slice().sort((a, b) => (a.gk ? -1 : b.gk ? 1 : a.num - b.num)).forEach((p, i) => { p.x = MID - 11 + i * 2.2; p.y = PW / 2 - 7 + t * 2.2; p.vx = 0; p.vy = .95; p.h = Math.PI / 2; }));
+      const w = document.querySelector(".pm-wrap") || document.getElementById("pm3") && document.getElementById("pm3").parentElement;
+      if (w && !document.getElementById("pmFlash")) { const f = document.createElement("div"); f.id = "pmFlash"; f.className = "pm-flash"; w.appendChild(f); S.flashI = setInterval(() => { if (!S || S.phase !== "walkout") return; for (let k = 0; k < 2; k++) { const d = document.createElement("i"); d.style.left = (Math.random() * 100).toFixed(1) + "%"; d.style.top = (6 + Math.random() * 34).toFixed(1) + "%"; f.appendChild(d); setTimeout(() => d.remove(), 300); } }, 140); }
+      sfx("crowd", 1); return; }
+    sfx("whistle", 1); S.phase = "kick"; S.setT = 0;
+  }
+  function endWalkout() {
+    if (!S || S.phase !== "walkout") return; clearInterval(S.flashI); const f = document.getElementById("pmFlash"); if (f) f.remove();
+    S.all.forEach(p => { if (p.wx != null) { p.x = p.wx; p.y = p.wy; } p.vx = p.vy = 0; p.h = dir(p.t) > 0 ? 0 : Math.PI; });
+    sfx("whistle", 1); S.phase = "kick"; S.setT = 0;
+  }
   function stop() { cancelAnimationFrame(raf); Object.keys(keys).forEach(k => keys[k] = false); if (S) { if (S.au) try { S.au.ac.close(); } catch (e) {} if (S.V) try { S.V.renderer.dispose(); } catch (e) {} } }
   function result(quit) {
     const tot = S.stats.pos[0] + S.stats.pos[1] || 1;
     return { hg: S.score[0], ag: S.score[1], scorers: S.goals.map(g => ({ side: g.side, p: g.p, a: g.a, m: g.m })), minute: Math.min(90, Math.floor(dispMin())), quit: !!quit,
-      cards: S.cardLog.slice(), stats: { sh: S.stats.sh.slice(), ot: S.stats.ot.slice(), xg: S.stats.xg.slice(), pos: [S.stats.pos[0] / tot * 90, S.stats.pos[1] / tot * 90] } };
+      cards: S.cardLog.slice(), subs: (S.subLog || []).slice(), stats: { sh: S.stats.sh.slice(), ot: S.stats.ot.slice(), xg: S.stats.xg.slice(), pos: [S.stats.pos[0] / tot * 90, S.stats.pos[1] / tot * 90] } };
   }
   function finish(quit) { if (!S) return; const res = result(quit), o = S.opts; stop(); S = null; GP.close(); o.onDone && o.onDone(res); }
   GP.on("pm:begin", () => press("start"));
   GP.on("pm:done", () => finish(false));
   GP.on("pm:quit", () => finish(true));
+  // v50 subs panel (pause menu): pick a player on the pitch, then one from the bench
+  function subPanel() {
+    if (!S || !S.paused) return; const t = S.mine, left = SUBS_MAX - S.subs[t] - S.subQ.filter(q => q.t === t).length, queued = new Set(S.subQ.filter(q => q.t === t).map(q => q.out));
+    const fitBar = p => `<i class="fit"><b style="width:${Math.round((p.fit == null ? 1 : p.fit) * 100)}%;background:${(p.fit || 1) < .7 ? "#ef4444" : (p.fit || 1) < .82 ? "#f59e0b" : "#22c55e"}"></b></i>`;
+    const on = S.teams[t].slice().sort((a, b) => (a.fit || 1) - (b.fit || 1)).map(p => `<button class="sp ${S.subPick === p ? "on" : ""} ${queued.has(p) ? "q" : ""}" data-a="pm:subout" data-i="${S.everyone.indexOf(p)}"><b>${p.num}</b><span>${U.esc(p.short || p.n)}</span><em>${p.pos}</em>${fitBar(p)}</button>`).join("");
+    const bn = S.bench[t].map((b, i) => `<button class="sp" data-a="pm:subin" data-i="${i}" ${!S.subPick || left <= 0 ? "disabled" : ""}><b>${b.num}</b><span>${U.esc(b.n.split(" ").slice(-1)[0])}</span><em>${b.pos}</em><u>${Math.round(b.o)}</u></button>`).join("") || `<div class="muted">No substitutes on the bench</div>`;
+    centre(`<div class="pm-subs"><div class="hd"><b>SUBSTITUTIONS</b><span>${left} left${S.subQ.some(q => q.t === t) ? " · made at the next break in play" : ""}</span></div><div class="cols"><div><div class="k">On the pitch · most tired first</div>${on}</div><div><div class="k">Bench</div>${bn}</div></div><button class="pt-go" data-a="pm:pause">Resume</button></div>`);
+  }
+  GP.on("pm:subout", el => { if (!S) return; const p = S.everyone[+el.dataset.i]; S.subPick = S.subPick === p ? null : p; subPanel(); });
+  GP.on("pm:subin", el => { if (!S || !S.subPick) return; const b = S.bench[S.mine][+el.dataset.i], t = S.mine; if (!b || S.subs[t] + S.subQ.filter(q => q.t === t).length >= SUBS_MAX) return;
+    S.subQ.push({ t, out: S.subPick, in: b }); S.bench[t] = S.bench[t].filter(x => x !== b); S.subQ[S.subQ.length - 1].in = b; S.subPick = null; subPanel(); });
   GP.on("pm:pause", () => press("pause"));
   GP.on("pm:view", () => press("cam"));
-  GP.Play = { match, _test: { state: () => S, update: dt => S && update(dt), begin, press, release, penalty, setPiece, goal, keeper, basePos, tacShift, styleOf } };
+  GP.Play = { match, _test: { state: () => S, update: dt => S && update(dt), begin, press, release, penalty, setPiece, goal, keeper, basePos, tacShift, styleOf, idOf, IDS, doSub, subTick, speedOf } };
 })();

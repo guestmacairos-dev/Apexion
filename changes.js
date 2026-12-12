@@ -2,8 +2,17 @@
 // the version you last played (kept in your settings, so it works in the Mac app and on the website).
 // To add a version: put it at the top of the list and bump GP.VERSION (and VERSION in bugs.js).
 (() => {
-  GP.VERSION = "49";
+  GP.VERSION = "50";
   const CHANGES = [
+    { v: "50", items: [
+      "Football substitutions: pause the match to bring players on (5 per team). Your change happens at the next break in play, and the sub comes on fresh. The AI subs tired players and throws on an attacker when chasing a game.",
+      "Football fatigue: players tire over the match. Tired players are slower, turn slower, pass worse and react later, so subs matter.",
+      "Football tactical identities: AI clubs play their own way: possession, high press, counter-attack, direct or wide. It's shown on the pre-match card.",
+      "Football walk-out: the teams walk out together under the lights with camera flashes before kick-off. Space or tap skips it, and you can turn it off in Settings.",
+      "F1 driver personalities: aggressive, defensive, tyre whisperer, consistent, one-lap specialist or racer. They really change how each AI driver races, and your engineer warns you about who's around you.",
+      "Challenges: 7 optional scenarios for F1 and football (charge from the back, rain master, Monaco hot lap, comeback, giant-killer…), with bronze, silver and gold medals and your best results. Find them on the quick race and Kick-off screens.",
+      "F1: driver name tags over the cars just ahead (setting), and bigger glowing start lights.",
+    ] },
     { v: "49", items: [
       "Team radio: your engineer now tells you when the tyres reach half life and when they go past the cliff, whether you're catching the car ahead or losing ground, and when your rival is right there. Never more than one of these every 30 seconds.",
       "Different start lines depending on where you start, and more ways to celebrate a fastest lap.",

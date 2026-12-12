@@ -980,3 +980,40 @@ html.reduce-motion .pt-load i{animation:none;border-top-color:rgba(255,255,255,.
 .f1-recap .rc-g{display:grid;grid-template-columns:repeat(auto-fill,minmax(88px,1fr));gap:8px;margin-top:6px}
 .f1-recap .rc-g div{background:rgba(127,127,127,.08);border-radius:8px;padding:6px 8px;display:flex;flex-direction:column}
 .f1-recap .rc-g b{font-size:18px;font-variant-numeric:tabular-nums}.f1-recap .rc-g span{font-size:11px;opacity:.7;text-transform:uppercase;letter-spacing:.05em}
+
+/* v50 substitutions panel */
+.pm-subs{width:min(640px,94vw);background:rgba(8,12,22,.92);border-radius:14px;overflow:hidden;text-align:left;box-shadow:0 20px 60px rgba(0,0,0,.5)}
+.pm-subs .hd{display:flex;justify-content:space-between;padding:10px 14px;border-bottom:3px solid #22c55e;letter-spacing:.08em;font-size:12.5px}
+.pm-subs .cols{display:grid;grid-template-columns:1fr 1fr;gap:10px;padding:10px 12px;max-height:min(56vh,420px);overflow:auto}
+.pm-subs .k{font-size:10.5px;letter-spacing:.12em;text-transform:uppercase;opacity:.6;margin:2px 0 6px}
+.pm-subs .sp{display:grid;grid-template-columns:24px 1fr auto 46px;gap:8px;align-items:center;width:100%;text-align:left;padding:5px 8px;margin-bottom:3px;border-radius:6px;background:rgba(255,255,255,.05);color:inherit;border:1px solid transparent;font:inherit;font-size:13px;cursor:pointer}
+.pm-subs .sp.on{border-color:#22c55e;background:rgba(34,197,94,.15)}.pm-subs .sp.q{opacity:.5}.pm-subs .sp:disabled{opacity:.45;cursor:default}
+.pm-subs .sp span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-weight:700}.pm-subs .sp em{font-style:normal;opacity:.6;font-size:11px}.pm-subs .sp u{text-decoration:none;text-align:right;font-variant-numeric:tabular-nums}
+.pm-subs .fit{display:block;height:5px;border-radius:3px;background:rgba(255,255,255,.12);overflow:hidden}.pm-subs .fit b{display:block;height:100%}
+.pm-subs .pt-go{margin:4px auto 12px;display:block}
+.pm-l3 .subx{font-size:22px;font-weight:900;color:#22c55e;padding:0 8px}
+@media (max-width:560px){.pm-subs .cols{grid-template-columns:1fr}}
+
+/* v50 challenges */
+.ch-tabs{display:flex;gap:6px;margin:6px 0 10px}.ch-tabs button{padding:5px 12px;border-radius:999px;border:1px solid rgba(127,127,127,.35);background:transparent;color:inherit;font:inherit;cursor:pointer}.ch-tabs button.on{background:#e10600;border-color:#e10600;color:#fff}
+.ch-list{display:grid;gap:8px;max-height:min(58vh,520px);overflow:auto}
+.ch-row{display:grid;grid-template-columns:40px 1fr auto;gap:12px;align-items:center;padding:10px 12px;border-radius:10px;background:rgba(127,127,127,.08)}
+.ch-m{font-size:26px;text-align:center;opacity:.95}.ch-b{display:flex;flex-direction:column;gap:2px;min-width:0}.ch-b span{font-size:13px;opacity:.85}.ch-b em{font-style:normal;font-size:12px;opacity:.65}
+.ch-res{text-align:center}.ch-big{font-size:64px;line-height:1.1;margin:6px 0}
+.ko-ch{margin-right:10px}
+
+/* v50 start lights: bigger LED lamps with a glow (Formula Corsaro style) */
+.pt-wrap .pt-lights{background:linear-gradient(180deg,rgba(14,16,20,.92),rgba(6,7,9,.92));border:1px solid rgba(255,255,255,.08);border-radius:16px;padding:12px 18px;gap:16px}
+.pt-wrap .pt-lights i{width:56px;height:56px;border-radius:50%;background:radial-gradient(circle,#2a2d33 0 1.6px,transparent 2px) 0 0/7px 7px,radial-gradient(circle at 50% 40%,#23262b,#121418 70%);box-shadow:inset 0 3px 10px rgba(0,0,0,.8),0 0 0 3px #1b1d22}
+.pt-wrap .pt-lights i.on{background:radial-gradient(circle,rgba(255,220,210,.85) 0 1.4px,transparent 2px) 0 0/7px 7px,radial-gradient(circle at 45% 38%,#ff7a6e,#ff1d12 55%,#9c0904);box-shadow:0 0 22px 6px rgba(255,40,20,.55),0 0 0 3px #2a1210}
+.pt-wrap .pt-lights i.on.g{background:radial-gradient(circle,rgba(220,255,230,.85) 0 1.4px,transparent 2px) 0 0/7px 7px,radial-gradient(circle at 45% 38%,#8dffb4,#18e05a 55%,#077a2c);box-shadow:0 0 22px 6px rgba(24,224,90,.5),0 0 0 3px #0e2416}
+@media (max-height:500px){.pt-wrap .pt-lights i{width:34px;height:34px}.pt-wrap .pt-lights{gap:9px;padding:8px 12px}}
+/* v50 driver name tags over the nearest cars ahead */
+.pt-tag{position:absolute;left:0;top:0;z-index:6;pointer-events:none;display:flex;align-items:center;gap:6px;padding:2px 8px 2px 6px;border-radius:3px;background:rgba(10,12,18,.78);color:#fff;font:700 12px/1.4 var(--f,system-ui);letter-spacing:.04em;white-space:nowrap;will-change:transform}
+.pt-tag b{font-variant-numeric:tabular-nums;opacity:.85}.pt-tag i{width:3px;height:13px;border-radius:1px}
+.pt-wrap.tvmode .pt-tag,.pt-wrap.pitcam .pt-tag{display:none}
+
+/* v50 walk-out camera flashes */
+.pm-flash{position:absolute;inset:0;pointer-events:none;z-index:5;overflow:hidden}
+.pm-flash i{position:absolute;width:10px;height:10px;margin:-5px;border-radius:50%;background:radial-gradient(circle,#fff 0 30%,rgba(255,255,255,.55) 45%,transparent 70%);animation:pmFl .3s ease-out forwards}
+@keyframes pmFl{0%{transform:scale(.4);opacity:1}40%{transform:scale(2.4);opacity:.9}100%{transform:scale(1);opacity:0}}

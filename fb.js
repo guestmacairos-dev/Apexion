@@ -875,13 +875,17 @@
     const hg = pickGk(hs, as_), ag = pickGk(hs, as_, hg);
     const team = (k, c, shirt, gk) => ({ n: c.n, kit: [shirt, shirt === c.col[1] ? c.col[0] : c.col[1] === shirt ? "#111827" : (shirt === c.col[0] ? c.col[1] : "#111827")], gk, players: M[k].onPitch.map((id, i) => {
       const p = st.players[id]; if (!p) return null; const [pos, px, py] = FORMS[M[k].f][i];
-      return { id, n: p.n, pos, px, py, o: eff(p, pos) }; }) });
+      return { id, n: p.n, pos, px, py, o: eff(p, pos) }; }),
+      // v50: the bench (up to 9 fit players not starting), for substitutions in matches you play
+      bench: c.sq.filter(id => !M[k].onPitch.includes(id) && st.players[id] && !st.players[id].inj && !st.players[id].ban).map(id => [id, st.players[id]]).sort((x, y) => y[1].o - x[1].o).slice(0, 9).map(([id, p]) => ({ id, n: p.n, pos: p.pos, o: eff(p, p.pos) })) });
     GP.close();
     // European nights, and some league games, are under the floodlights
     const night = f.comp === "cont" || [...String(f.id)].reduce((x, ch) => x + ch.charCodeAt(0), 0) % 3 === 0;
     GP.Play.match({ home: team("h", h, hs, hg), away: team("a", a, as_, ag), mine: M.mine === "h" ? 0 : 1, diff: st.diff, mins: playLen, comp: compName(st, f.comp), lg: h.lg, cup: f.comp, night,
       onDone: res => {
         M.hg = res.hg; M.ag = res.ag; M.scorers = res.scorers.slice(); M.stats = { sh: res.stats.sh, ot: res.stats.ot, xg: res.stats.xg, pos: res.stats.pos };
+        // v50: substitutions you (or the AI) made in the match count as appearances, like the career sim's own subs
+        (res.subs || []).forEach(sb => { const sd = M[sb.side]; if (!sd) return; const i = sd.onPitch.indexOf(sb.out); if (i >= 0) sd.onPitch[i] = sb.in; sd.subs = (sd.subs || 0) + 1; sd.used = (sd.used || []).concat(sb.in); const pi = st.players[sb.in], po = st.players[sb.out]; M.ev.push({ m: sb.m, t: `🔁 ${st.clubs[sd.id].n}: ${pi ? pi.n : "?"} on${po ? " for " + po.n : ""}.`, dim: true }); });
         (res.cards || []).forEach(c => { const p = st.players[c.id]; if (!p) return; if (c.type === "y") p.s.yc++; else { p.s.rc++; M.reds.push(c.id); } M.ev.push({ m: res.minute, t: `${c.type === "y" ? "🟨 Yellow card" : "🟥 RED CARD"} for ${p.n}.`, big: c.type !== "y" }); });
         res.scorers.forEach(g => { const p = st.players[g.p]; M.ev.push({ m: g.m, t: `GOAL! ${p ? p.n : "Own goal"}.`, goal: g.side, mine: g.side === M.mine }); });
         if (res.quit) { M.min = res.minute; M.ev.push({ m: M.min, t: "You hand over to the sim for the rest of the match." }); while (!M.done) matchMinute(st, M); }
@@ -1085,7 +1089,8 @@
     if (!form && !FORMS[c0.f]) st.clubs[cid].tac.f = bestFormation(st, cid);
     const f = st.clubs[cid].tac.f, xi = autoXI(st, cid, f), slots = FORMS[f], s = strength(st, cid, xi, f, "b");
     const players = xi.map((id, i) => { const p = D.players[id]; if (!p) return null; const [pos, px, py] = slots[i]; return { id, n: p.n, pos, px, py, o: Math.round(eff(p, pos)), nat: p.nat, a: p.a }; }).filter(Boolean);
-    return { id: cid, n: c0.n, lg: c0.lg, col: c0.col, rep: c0.rep, f, att: Math.round(s.att), mid: Math.round(s.mid), def: Math.round(s.def), ovr: Math.round(s.all), players };
+    const bench = (c0.sq || []).filter(id => !xi.includes(id) && D.players[id]).map(id => [id, D.players[id]]).sort((x, y) => y[1].o - x[1].o).slice(0, 9).map(([id, p]) => ({ id, n: p.n, pos: p.pos, o: Math.round(eff(p, p.pos)) })); // v50: the bench for Kick-off
+    return { id: cid, n: c0.n, lg: c0.lg, col: c0.col, rep: c0.rep, f, att: Math.round(s.att), mid: Math.round(s.mid), def: Math.round(s.def), ovr: Math.round(s.all), players, bench };
   }
   // for tests and the browser console only: nothing here is called by the game itself
   GP._fb = { TRAIN, trainK, afterMatch, kickTeam, FORMS: Object.keys(FORMS), newWorld, advance, table, quickPlay, endSeason, myNext, allFixtures, newMatch, matchMinute, finishMatch, simDay, lastDay,

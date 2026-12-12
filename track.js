@@ -391,14 +391,24 @@
   // The old rules (worn tyres, wrong tyres for the weather, broken front wing) still apply.
   // v49: drivers differ. Skill is where a driver's pace ranks in this field (0 slowest, 1 fastest). Quicker drivers make
   // fewer mistakes and defend more often; the field-wide averages stay as before (the multipliers average to 1).
+  // v50 driver personalities: each AI driver keeps one (from his name, so it's the same every race). They change real
+  // decisions: how early he goes for a gap and how long he commits, how often he defends, mistakes, tyre wear, how long
+  // he stretches a stint, and a small session bias (one-lap specialists are a touch quicker in qualifying, racers in races).
+  const PERS = { agg: { n: "Aggressive", lunge: .02, pass: .05, passT: 4.6, def: 1.3, mis: 1.3, wear: 1.08, pitW: -.02, q: 1, r: 1 },
+    def: { n: "Defensive", pass: .45, passT: 3.2, def: 2.1, mis: 1, wear: 1, pitW: 0, q: 1, r: 1 },
+    tyre: { n: "Tyre whisperer", pass: .5, passT: 3.5, def: 1, mis: .9, wear: .88, pitW: .06, q: .998, r: 1 },
+    cons: { n: "Consistent", lunge: -.006, pass: .3, passT: 3.5, def: 1, mis: .5, wear: .97, pitW: 0, q: 1, r: 1 },
+    qual: { n: "One-lap specialist", pass: .3, passT: 3.5, def: 1, mis: 1.1, wear: 1.03, pitW: 0, q: 1.004, r: .998 },
+    race: { n: "Racer", lunge: .012, pass: .15, passT: 4, def: 1.2, mis: .9, wear: 1, pitW: 0, q: .997, r: 1.002 } }, PERS_K = Object.keys(PERS);
+  const persOf = a => { if (!a._pers) { let h = 11; String(a.d || a.ab || a.name || "").split("").forEach(ch => h = (h * 131 + ch.charCodeAt(0)) % 100003); a._pers = PERS_K[h % PERS_K.length]; } return PERS[a._pers]; };
   const aiSkill = (G, a) => { if (a.skN == null) { const L = G.ai.slice().sort((x, y) => (y.k0 || y.k || 1) - (x.k0 || x.k || 1)), n = Math.max(1, L.length - 1); L.forEach((x, i) => { x.skN = L.length > 1 ? 1 - i / n : .5; }); } return a.skN; };
-  const aiMistakeP = (G, a, L) => (.025 + (110 - L) / 110 * .09) * (1.5 - aiSkill(G, a));
+  const aiMistakeP = (G, a, L) => (.025 + (110 - L) / 110 * .09) * (1.5 - aiSkill(G, a)) * persOf(a).mis;
   const aiPitW = a => { if (a.pitW == null) { let h = 7; String(a.d || a.team || a.boxI || "").split("").forEach(ch => h = (h * 31 + ch.charCodeAt(0)) % 9973); a.pitW = .62 + ((h * .6180339) % 1) * .2; } return a.pitW; };
   const aiPitWhy = (G, a) => {
     if (aiWrongTyre(a)) return "tyre"; if (a.fwOff != null) return "wing";
     if (a.stops >= 2) return null;
     const w = a.ty.w, lap = Math.floor(a.dist / G.tr.len), left = G.laps - lap - 1;
-    if (w > aiPitW(a)) return "wear";
+    if (w > aiPitW(a) + persOf(a).pitW) return "wear";
     if (G.sc && w > aiPitW(a) - .25 && left >= 3 && a.lastSC !== G.sc.t0 && lap - (a.lastStopLap != null ? a.lastStopLap : -9) >= 3) { a.lastSC = G.sc.t0; return "sc"; }
     if (w > .5 && left >= 3) { const ahead = G.all.filter(o => o !== a && !o.dnf && o.dist > a.dist && o.dist - a.dist < Math.max(a.v, 30) * 2.5).sort((x, y) => x.dist - y.dist)[0];
       if (ahead && ahead.lastStopLap != null && lap - ahead.lastStopLap <= 1 && (ahead.stops != null ? ahead.stops : ahead.stopsP || 0) > a.stops) return "cover"; }
@@ -959,20 +969,22 @@
       if (a.mAt >= 0 && sNow > a.mAt && sNow < a.mAt + 60 && a.v > 25) { target *= .82; a.laneT = U.clamp(a.lane + (a.lane >= 0 ? 2 : -2), -HW + 1.5, HW - 1.5); a.mistake = G.clock; }
       // defending: when a car closes in behind on a straight, cover the inside once (one move only)
       let chase = null, cg = 1e9; G.all.forEach(o => { if (o === a || o.pit) return; const g = a.dist - o.dist; if (g > 0 && g < 16 && o.v > a.v + 1 && g < cg) { cg = g; chase = o; } });
-      if (chase && L > 40 && (a.defT || -9) < G.clock - 6 && tr.zones[idx] && Math.random() < (.02 + L / 110 * .05) * (.6 + .8 * aiSkill(G, a))) { a.defT = G.clock; a.laneT = U.clamp(LAT(chase), -2.6, 2.6) - (a.rlk || 0) * rlAt(tr, a.dist); a.passT = 2.5; }
+      if (chase && L > 40 && (a.defT || -9) < G.clock - (persOf(a) === PERS.def ? 4 : persOf(a) === PERS.agg ? 6 : 8) && tr.zones[idx] && Math.random() < (.02 + L / 110 * .05) * (.6 + .8 * aiSkill(G, a)) * persOf(a).def) { a.defT = G.clock; a.laneT = U.clamp(LAT(chase), -2.6, 2.6) - (a.rlk || 0) * rlAt(tr, a.dist); a.passT = 2.5; }
     }
     // the tow: close behind another car on a straight you're a bit quicker (the slipstream), which sets up a pass
     if (!form && G.phase === "run" && !G.sc) { let tow = 1e9; G.all.forEach(o => { if (o === a || o.pit) return; const g = o.dist - a.dist; if (g > 4 && g < 40 && Math.abs(LAT(o) - myLat) < 3) tow = Math.min(tow, g); });
       if (tow < 40 && a.prof.v[idx] > G.m.vmax * .9) target *= 1 + .022 * (1 - tow / 40); }
+    // v50: committed to a move, an aggressive driver brakes later (carries a little more speed); a consistent one plays it safe
+    if (a.passT > 0 && !form && persOf(a).lunge) target *= 1 + persOf(a).lunge;
     // don't drive into the back of anyone: whoever's ahead in your line, you can only close on them as fast as you could stop
     if (!form) { let fol = null, fg = 1e9; G.all.forEach(o => { if (o === a || o.pit) return; const g = o.dist - a.dist; if (g > 0 && g < 80 && Math.abs(LAT(o) - myLat) < 2.3 && g < fg) { fg = g; fol = o; } });
       if (fol && fg < 25 && a.prof.v[idx] < G.m.vmax * .8) target *= 1 - .012 * (1 - fg / 25); // dirty air in the corners
       if (fol) { const fv = Math.max(0, Math.min(fol.v, fol._tg != null && fol !== G.car ? fol._tg : fol.v)); target = Math.min(target, fv + Math.sqrt(2 * G.m.brake * .5 * Math.max(0, fg - 7))); } a._tg = target; } // (the car ahead may be about to brake for a corner: plan on the speed it's slowing to)
     if (block) {
-      if (target > block.v + .3 && a.passT <= 0 && !form) {
+      if (target > block.v + persOf(a).pass && a.passT <= 0 && !form) {
         // pull out to whichever side of them has more room on the track right now
         const rl = rlAt(tr, a.dist), bl = LAT(block), side = bl > 0 ? -1 : 1, want = U.clamp(bl + side * 3.4, -HW + 1.4, HW - 1.4);
-        a.laneT = want - (a.rlk || 0) * rl; a.passT = 3.5;
+        a.laneT = want - (a.rlk || 0) * rl; a.passT = persOf(a).passT; a.passN = (a.passN || 0) + 1;
       }
       else if (bgap < 7) target = Math.min(target, block.v - .4);
     }
@@ -993,7 +1005,7 @@
     const acc = accCurve * (a.v < target ? 1 : 0), brk = a.v > target ? G.m.brake : 0, ev = elevOf(tr), grav = ev ? 9.81 * ev.g[idx] : 0;
     a.v = Math.max(0, a.v + (acc - brk - (a.v < target || !brk ? grav : 0)) * dt); if (a.v > target && brk) a.v = Math.max(a.v, target);
     a.dist += a.v * dt; a.spin = (a.spin || 0) + a.v * dt / .37;
-    a.ty.w += a.v * dt * G.wearPerM * TY[a.ty.c].r * WEAR_K[G.cfg.wear];
+    a.ty.w += a.v * dt * G.wearPerM * TY[a.ty.c].r * WEAR_K[G.cfg.wear] * persOf(a).wear;
     // the pit-entry line: box if the tyres are done and it isn't the last lap
     const sb = ((before % tr.len) + tr.len) % tr.len, sa = ((a.dist % tr.len) + tr.len) % tr.len, ent = tr.len - PIT.inLen;
     if (sb < ent && sa >= ent && G.laps - (Math.floor(a.dist / tr.len) + 1) >= 1) { const why = aiPitWhy(G, a); if (why) { (G.pitWhy = G.pitWhy || {})[why] = (G.pitWhy[why] || 0) + 1; pitEnter(G, a, false); placeAI(G, a); return; } }
@@ -1522,6 +1534,22 @@
     V.pcLook = V.pcLook ? V.pcLook.lerp(look, shot === "low" ? .35 : .2) : look.clone(); camera.lookAt(V.pcLook); camera.fov = fov; V.car.visible = true; V.cockpit.visible = false;
     return true;
   }
+  // v50 driver name tags: position and name over up to four cars just ahead (within 140 m, on screen), like a TV
+  // graphic. Settings: Name tags on/off. Off in replays, TV mode, pit cams and the grid opener; four reused elements.
+  const tagV = new (window.THREE ? THREE.Vector3 : Object)();
+  function tagsTick(V, G, camera, W, H) {
+    const w = document.getElementById("ptw"); if (!w) return; V.tags = V.tags || [];
+    const on = G.cfg.tags !== false && G.mode === "race" && G.phase === "run" && !G.replay && !(G.tv && G.tv.on) && !G.show && !w.classList.contains("pitcam") && G.cam !== "top";
+    let n = 0;
+    if (on) { const c = G.car, order = G.all.filter(x => !x.dnf).sort((a, b) => b.dist - a.dist), ps = new Map(order.map((x, i) => [x, i + 1]));
+      const near = G.ai.map((a, i) => ({ a, i, d: a.dist - c.dist })).filter(o => o.d > 6 && o.d < 140 && !o.a.pit).sort((x, y) => x.d - y.d).slice(0, 4);
+      near.forEach(o => { const m = V.rivals && V.rivals[o.i]; if (!m || !m.visible) return; tagV.set(m.position.x, m.position.y + 1.6, m.position.z).project(camera); if (tagV.z > 1 || Math.abs(tagV.x) > 1 || Math.abs(tagV.y) > 1) return;
+        let el = V.tags[n]; if (!el) { el = V.tags[n] = document.createElement("div"); el.className = "pt-tag"; w.appendChild(el); }
+        const txt = `${ps.get(o.a)}|${o.a.name || o.a.ab}|${o.a.col}`; if (el._t !== txt) { el._t = txt; el.innerHTML = `<b>${ps.get(o.a)}</b><i style="background:${o.a.col}"></i>${U.esc(surname(G, o.a))}`; }
+        const sx = (tagV.x + 1) / 2 * W, sy = (1 - tagV.y) / 2 * H, k = U.clamp(1.15 - o.d / 180, .6, 1.1);
+        el.style.transform = `translate(${sx.toFixed(0)}px,${sy.toFixed(0)}px) translate(-50%,-100%) scale(${k.toFixed(2)})`; if (el.hidden) el.hidden = false; n++; }); }
+    for (let i = n; i < V.tags.length; i++) if (!V.tags[i].hidden) V.tags[i].hidden = true;
+  }
   function render3D(V, G, W, H) {
     const { renderer, scene, camera, car } = V, c = G.car, pose = V.pose || poseCar;
     if (!V.P) { const pr = renderer.getPixelRatio(); if (V.rsW !== W || V.rsH !== H || V.rsP !== pr) { V.rsW = W; V.rsH = H; V.rsP = pr; renderer.setSize(W, H, false); } camera.aspect = W / H; } // v47: resize only on a change (re-sizing a WebGL canvas every frame re-allocates its buffer)
@@ -1611,6 +1639,7 @@
       p.needsUpdate = true;
     }
     if (V.P) { V.extra(V, G); if (!V.noRender) V.P.render(scene, camera, W, H); } else renderer.render(scene, camera);
+    tagsTick(V, G, camera, W, H);
     // a picture of this exact frame, asked for by a bug report (the canvas is only readable straight after drawing)
     if (G.grabCb) { const cb = G.grabCb; G.grabCb = null; let u = ""; try { const cv = document.getElementById("drv3") || renderer.domElement, k = Math.min(1, 960 / cv.width), t = document.createElement("canvas"); t.width = cv.width * k | 0; t.height = cv.height * k | 0; t.getContext("2d").drawImage(cv, 0, 0, t.width, t.height); u = t.toDataURL("image/jpeg", .72); } catch (e) { } cb(u); }
   }
@@ -2293,7 +2322,7 @@
   function gearOf(G) { const gears = 8, st = G.m.vmax * 1.05 / gears, v = G.car.v, gear = Math.min(gears - 1, Math.floor(v / st)); return { gear, rpm: U.clamp((v - gear * st) / st, 0, 1), shown: v < 1 ? "N" : gear + 1 }; }
 
   // ---------- settings for driving (shared with the settings screen) ----------
-  const CFG_DEF = { intro: true, hud: "f125", abs: true, tc: "full", handling: "auto", steerAssist: "auto", aiAdapt: "auto", brakeAssist: "auto", line: "auto", autoAero: "auto", wear: "normal", damage: "reduced", arrows: true, mfd: true, minimap: true, radio: true, units: "kmh", fov: 0, shake: true, cam: "chase", pitCam: true, pitMode: "auto", trackLimits: true, safetyCar: true, flashback: true, sectors: true, camDist: 0, camH: 0, voice: true, teamRadio: true };
+  const CFG_DEF = { tags: true, intro: true, hud: "f125", abs: true, tc: "full", handling: "auto", steerAssist: "auto", aiAdapt: "auto", brakeAssist: "auto", line: "auto", autoAero: "auto", wear: "normal", damage: "reduced", arrows: true, mfd: true, minimap: true, radio: true, units: "kmh", fov: 0, shake: true, cam: "chase", pitCam: true, pitMode: "auto", trackLimits: true, safetyCar: true, flashback: true, sectors: true, camDist: 0, camH: 0, voice: true, teamRadio: true };
   const cfgNow = () => Object.assign({}, CFG_DEF, (GP.settings().f1 || {}));
 
   // ---------- the session: practice, qualifying laps or a race ----------
@@ -2575,7 +2604,7 @@
         const pr = profCache[key] || (profCache[key] = bestLap(tr, mm, zones));
         // lap time the sim expects from this car, relative to yours: you match your own sim pace by driving at the neutral ratio
         const target = G.opt * neutral * (g.pace && meG.pace ? g.pace / meG.pace : 1) * (1 + U.gauss() * .002);
-        const k = pr.T / target;
+        const k = pr.T / target * persOf({ d: g.d, ab: g.ab, name: g.name }).r; // v50: racers a touch quicker in races, one-lap specialists a touch slower
         const lane = i % 2 ? -2.4 : 2.4, d = gridS(i), p = at(tr, d / tr.len);
         return { d: g.d, ab: g.ab, name: g.name, col: g.col, prof: pr, k, lane, laneT: lane, passT: 0, ph: Math.random() * 6, v: 0, dist: d, x: p.x - Math.sin(p.ang) * lane, y: p.y + Math.cos(p.ang) * lane, h: p.ang, fin: null,
           ty: { c: opts.wet ? "I" : (g.tyre || "M"), w: 0 }, stops: 0, ot: -9, boxI: g.ti || 0, team: (g.look && g.look.name) || g.team || "" };
@@ -2798,6 +2827,10 @@
         if (per > .12) { say(`You're catching ${nm}, ${per.toFixed(1)} a lap. Gap is ${gap.toFixed(1)}.`); R.gapAt = { who: ah, gap, lap }; R.lapSeen = lap; return; }
         if (per < -.15) { say(`${nm} is pulling away, ${(-per).toFixed(1)} a lap. ${w > .6 ? "Your tyres are older." : "See if there's more in the last sector."}`); R.gapAt = { who: ah, gap, lap }; R.lapSeen = lap; return; } }
       if (!R.gapAt || R.gapAt.who !== ah || lap - R.gapAt.lap >= 3) R.gapAt = { who: ah, gap, lap }; R.lapSeen = lap; }
+    // v50: who's around you matters: a heads-up about an aggressive driver right behind, or a defensive one ahead
+    const bh = me >= 0 && me < order.length - 1 ? order[me + 1] : null; R.persSaid = R.persSaid || {};
+    if (bh && bh !== c && !R.persSaid[bh.d] && c.dist - bh.dist < 25 && persOf(bh) === PERS.agg) { R.persSaid[bh.d] = 1; say(`${bh.name || bh.ab} behind is an aggressive one. He'll have a go, cover the inside.`); return; }
+    if (ah && ah !== c && !R.persSaid[ah.d] && ah.dist - c.dist < 25 && persOf(ah) === PERS.def) { R.persSaid[ah.d] = 1; say(`${ah.name || ah.ab} defends hard. Set him up a corner early, use the tow.`); return; }
     // your rival right there
     const P = GP.Profile && GP.Profile.get && GP.Profile.get(), rv = P && P.rival && G.ai.find(x => x.d === P.rival && !x.dnf);
     if (rv && G.clock - R.rivT > 240) { const dd = rv.dist - c.dist; if (Math.abs(dd) < 60 && Math.abs(dd) > 8) { R.rivT = G.clock; say(dd > 0 ? `That's ${rv.name || rv.ab} right ahead. Your rival. Go get him.` : `${rv.name || rv.ab} is right behind you. Don't let your rival through.`); } }
@@ -3001,7 +3034,7 @@
   function qsEnd(G) {
     const Q = G.qs; if (G.phase === "done") return; G.phase = "done"; G.endShown = true; G.ff = 1; G.garCard = false;
     // anyone still on a flying lap: their lap at their usual pace
-    G.ai.forEach(a => { if (a.fly) { const t = a.prof.T / (a.k0 * (G.aiSlow || 1)) * (1 + Math.abs(U.gauss()) * .004); if (!a.qBest || t < a.qBest) a.qBest = t; a.fly = false; } });
+    G.ai.forEach(a => { if (a.fly) { const t = a.prof.T / (a.k0 * persOf(a).q * (G.aiSlow || 1)) * (1 + Math.abs(U.gauss()) * .004); if (!a.qBest || t < a.qBest) a.qBest = t; a.fly = false; } });
     const R = qsOrder(G); Q.res = {}; R.forEach(r => { if (r.d) Q.res[r.d] = r.t || null; });
     const my = R.findIndex(r => r.mine), through = Q.cut ? my < Q.cut && G.best : true;
     radio(G, !G.best ? "No time set. We'll talk about that." : Q.cut ? (through ? `P${my + 1}, we're through to Q${Q.seg + 1}!` : `P${my + 1}. We're out, sorry mate.`) : my === 0 ? "POLE POSITION! Unbelievable!" : `P${my + 1} on the grid.`, 6);
@@ -3079,7 +3112,7 @@
     let h = "";
     if (pg === 0) { const km = tr.len / 1000, cond = [G.wet ? "🌧 Wet" : "☀️ Dry", G.tod === "night" ? "night race" : G.tod === "dusk" ? "dusk" : ""].filter(Boolean).join(" · ");
       h = `<div class="in-k">CIRCUIT</div><div class="in-t">${U.esc(tr.name || G.opts.title || "Grand Prix")}</div><div class="in-g"><span><b>${km.toFixed(3)}</b> km lap</span><span><b>${G.laps}</b> laps</span><span><b>${(km * G.laps).toFixed(1)}</b> km race</span><span>${cond}</span></div>`; }
-    else if (pg === 1) h = `<div class="in-k">STARTING GRID</div><div class="in-grid">${grid.slice(0, 6).map((x, i) => `<div class="${isMe(x) ? "me" : ""}"><b>${i + 1}</b><i style="background:${colOf(x)}"></i><span>${U.esc(nm(x))}</span><em>${U.esc(tm(x))}</em></div>`).join("")}${me >= 6 ? `<div class="me"><b>${me + 1}</b><i style="background:${G.col}"></i><span>${U.esc(nm(grid[me]))}</span><em>${U.esc(tm(grid[me]))}</em></div>` : ""}</div>`;
+    else if (pg === 1) h = `<div class="in-k">STARTING GRID</div><div class="in-grid">${grid.slice(0, 6).map((x, i) => `<div class="${isMe(x) ? "me" : ""}"><b>${i + 1}</b><i style="background:${colOf(x)}"></i><span>${U.esc(nm(x))}</span><em>${U.esc(isMe(x) ? tm(x) : persOf(x).n)}</em></div>`).join("")}${me >= 6 ? `<div class="me"><b>${me + 1}</b><i style="background:${G.col}"></i><span>${U.esc(nm(grid[me]))}</span><em>${U.esc(tm(grid[me]))}</em></div>` : ""}</div>`;
     else h = `<div class="in-k">YOUR RACE</div><div class="in-t">Starting P${me + 1}</div><div class="in-g"><span><b>${TY[G.tyre.c].n}</b> tyres</span><span>${G.opts.formation ? "formation lap first" : "standing start"}</span><span>${U.esc(GP.DIFF[G.diff] ? GP.DIFF[G.diff].n : "")}</span></div>`;
     if (!el) { el = document.createElement("div"); el.id = "ptIntro"; el.className = "pt-intro"; w.appendChild(el); }
     w.classList.add("intro-on"); el.dataset.pg = pg; el.innerHTML = `<div class="in-bar"></div><div class="in-body">${h}<div class="in-skip">${isTouch() ? "Tap start to race" : "Space to race"} · intro off in Settings</div></div>`;
@@ -3913,5 +3946,5 @@
   GP.Track_sayTest = name => { if (NV && NB()) { const v = NV.find(x => x.name === name) || NV[0]; NB().postMessage({ type: "say", text: spoken("Radio check. Gap to Verstappen is 1.4s, push now. Box, box, box.", "eng"), voice: v.id, rate: 1.04, pitch: 1, vol: 1, radio: 1, tag: "test" }); return; } try { speechSynthesis.cancel(); const v = voices().find(x => x.name === name) || voices()[0]; const u = new SpeechSynthesisUtterance(spoken("Radio check. Gap to the car ahead is 1.4s, push now. Box, box, box.", "eng")); if (v) { u.voice = v; u.lang = v.lang; } speechSynthesis.speak(u); } catch (e) {} };
   // a screenshot of the race as it is now (for bug reports); "" when there is no race on screen
   const grab = () => new Promise(res => { if (!G || !G.V) return res(""); G.grabCb = res; setTimeout(() => { if (G && G.grabCb === res) { G.grabCb = null; res(""); } }, 900); });
-  GP.Track = { adaptN, grab, get, at, drawMap, drive, bestLap, carModel, zonesOf, cfgDefaults: CFG_DEF, _test: { lineTick, aiPitWhy, aiSkill, aiMistakeP, rc: { aiCrashOut, redFlag, addYellow, yellowAt }, pitK: () => ({ PIT, PIT_L, PIT_EXIT_LAT, BOX_LAT, GAR_FRONT, HW, pitS, pitLat, BOX0, BOX_GAP }), pitSet, pitFit, atSmooth, step, newCar, nearest, latMax, fia, incident, telView, state: () => G, tick: (dt) => { if (G) { tick(G, dt); if (G) rpRecord(G); } } } };
+  GP.Track = { adaptN, grab, get, at, drawMap, drive, bestLap, carModel, zonesOf, cfgDefaults: CFG_DEF, _test: { lineTick, aiPitWhy, aiSkill, aiMistakeP, persOf, PERS, rc: { aiCrashOut, redFlag, addYellow, yellowAt }, pitK: () => ({ PIT, PIT_L, PIT_EXIT_LAT, BOX_LAT, GAR_FRONT, HW, pitS, pitLat, BOX0, BOX_GAP }), pitSet, pitFit, atSmooth, step, newCar, nearest, latMax, fia, incident, telView, state: () => G, tick: (dt) => { if (G) { tick(G, dt); if (G) rpRecord(G); } } } };
 })();
