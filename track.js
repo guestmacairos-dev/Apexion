@@ -1381,9 +1381,21 @@
     for (let d = 60; d < tr.len; d += 170 + (out.length % 3) * 40) {
       // inside the catch fence, on a camera platform: low ones for drama, high ones to show the corner
       const p = at(tr, d / tr.len), sd = out.length % 2 ? 1 : -1, o = sd * (HW + (G.street ? (G.wallOff || 3.4) + 2.5 : 6.5) + (out.length % 3) * 1.8);
-      out.push({ d, x: p.x - Math.sin(p.ang) * o, z: p.y + Math.cos(p.ang) * o, y: [2.2, 5.5, 3.4, 8][out.length % 4] + (G.street ? 6.5 : 0) });
+      const sp = { d, x: p.x - Math.sin(p.ang) * o, z: p.y + Math.cos(p.ang) * o, y: [2.2, 5.5, 3.4, 8][out.length % 4] + (G.street ? 6.5 : 0) };
+      // v51: on the inside of a tight bend the catch fence curls in front of the platform, and the shot was filmed through the
+      // fence (with the boards' backs). If its view of the approaching road is blocked, move the camera nearer the track, then up over the fence.
+      if (G.wallOff != null && tvBlocked(G, sp, sd)) { const o2 = sd * (HW + 3.2); sp.x = p.x - Math.sin(p.ang) * o2; sp.z = p.y + Math.cos(p.ang) * o2; if (tvBlocked(G, sp, sd)) sp.y = Math.max(sp.y, 7.6 + (G.street ? 2 : 0)); }
+      out.push(sp);
     }
     return (G.tvSpots = out);
+  }
+  function tvBlocked(G, sp, sd) { // does the wall on this side cross the line from the camera to the road it will film (the camera is used while the car is up to 190 m before it and 25 m past it)?
+    const tr = G.tr, n = tr.n, WO = sd * (G.wallOff + HW), W = i => { const k = (i % n + n) % n, a = tr.pts[(k - 1 + n) % n], b = tr.pts[(k + 1) % n], dx = b[0] - a[0], dy = b[1] - a[1], L = Math.hypot(dx, dy) || 1, q = tr.pts[k]; return [q[0] - dy / L * WO, q[1] + dx / L * WO]; };
+    const X = (a, b, c, d) => { const r = (b[0] - a[0]) * (d[1] - c[1]) - (b[1] - a[1]) * (d[0] - c[0]); if (Math.abs(r) < 1e-9) return false; const t = ((c[0] - a[0]) * (d[1] - c[1]) - (c[1] - a[1]) * (d[0] - c[0])) / r, u = ((c[0] - a[0]) * (b[1] - a[1]) - (c[1] - a[1]) * (b[0] - a[0])) / r; return t > .02 && t < .98 && u >= 0 && u <= 1; };
+    let i0 = 0; while (i0 < n - 1 && tr.cum[i0 + 1] < sp.d) i0++; const step = tr.len / n, back = Math.ceil(260 / step), fwd = Math.ceil(80 / step), cam = [sp.x, sp.z];
+    for (let s2 = -190; s2 <= 25; s2 += 10) { const q = at(tr, (((sp.d + s2) % tr.len) + tr.len) % tr.len / tr.len), tgt = [q.x, q.y];
+      for (let i = i0 - back; i < i0 + fwd; i++) if (X(cam, tgt, W(i), W(i + 1))) return true; }
+    return false;
   }
   // ---------- the pit stop, F1-game style: a crew of 19 at every team's box ----------
   // Box frame: a = metres forward along the car, b = metres sideways (+ towards the fast lane, - towards the garage).
@@ -1575,8 +1587,8 @@
     if (V.hs == null) V.hs = c.h;
     let dh = c.h - V.hs; while (dh > Math.PI) dh -= 2 * Math.PI; while (dh < -Math.PI) dh += 2 * Math.PI; V.hs += dh * .16;
     const sh = G.cfg.shake && !(GP.reduceMotion && GP.reduceMotion()) ? (G.shake > 0 ? (Math.random() - .5) * G.shake : 0) + (c.kerb ? (Math.random() - .5) * .05 : 0) : 0, cam = G.lookBack ? "back" : G.cam, fovAdd = G.cfg.fov || 0;
-    V.cockpit.visible = !V.P && cam === "cockpit"; car.visible = !!V.P || cam !== "cockpit";
-    camera.up.set(0, 1, 0); const pcOn = V.P && pitCam(V, G, camera), wrap = document.getElementById("ptw"); if (wrap && wrap.classList.contains("pitcam") !== !!pcOn) wrap.classList.toggle("pitcam", !!pcOn);
+    V.cockpit.visible = !V.P && cam === "cockpit"; car.visible = !!V.P || cam !== "cockpit"; { const U2 = car.userData; if (V.swheel && V.swheel.armG) { V.swheel.armG.visible = false; V.swheel.was = V.swheel.on; V.swheel.on = false; } if (U2.helmet) U2.helmet.forEach(h => h.visible = true); } // v51: the arms only exist for the onboard view; the helmet is hidden there (you are wearing it)
+    camera.up.set(0, 1, 0); const pcOn = V.P && pitCam(V, G, camera), wrap = document.getElementById("ptw"); if (wrap && wrap.classList.contains("pitcam") !== !!pcOn) wrap.classList.toggle("pitcam", !!pcOn); { const ob = !!(V.P && cam === "cockpit" && !pcOn && !(G.tv && G.tv.on) && !G.replay); if (wrap && wrap.classList.contains("onboard") !== ob) wrap.classList.toggle("onboard", ob); } // v51: onboard, the wheel display replaces the centre dials
     if (V.P && G.tv && G.tv.on && !pcOn) { tvCam(G, V, camera, Yf); car.visible = true; V.cockpit.visible = false; }
     else if (pcOn) {
       // TV pit camera (set above)
@@ -1607,7 +1619,7 @@
       const hl = ck ? U.clamp(-(c.ay || 0) * .0025, -.05, .05) : 0, hf = ck ? U.clamp((c.ax || 0) * .0018, -.05, .03) : 0, buzz = (c.kerb ? (Math.random() - .5) * .02 : 0) + (Math.random() - .5) * .0015 * Math.min(1, c.v / 60);
       const eye = new THREE.Vector3(E[0] + hf, E[1] + buzz, hl).applyMatrix4(body.matrixWorld), tgt = new THREE.Vector3(E[0] + 30, E[1] - (ck ? 1.6 : 1.9), hl * 4).applyMatrix4(body.matrixWorld);
       camera.position.copy(eye); camera.up.set(0, 1, 0); camera.lookAt(tgt); camera.fov = (ck ? 76 : 70) + fovAdd + (G.boost ? 3 : 0);
-      if (V.swheel) V.swheel.spin.rotation.x = c.steer * 1.6; // steering right turns the wheel clockwise (its right grip goes down)
+      if (V.swheel) V.swheel.spin.rotation.x = c.steer * 1.6; if (ck && V.swheel && V.swheel.tick) { V.swheel.armG.visible = true; V.swheel.tick(G, c); } if (ck && UD.helmet) UD.helmet.forEach(h => h.visible = false); // steering right turns the wheel clockwise (its right grip goes down)
     } else if (cam === "cockpit") {
       const hx = Math.cos(c.h), hz = Math.sin(c.h);
       camera.position.set(c.x + hx * .55, .98 + sh * .3, c.y + hz * .55); camera.fov = 72 + fovAdd;
@@ -1658,7 +1670,7 @@
     const night = G.tod === "night", dusk = G.tod === "sunset", ENVP = GP.Env ? GP.Env.get(tr.id) : {};
     const sky = RR.sky(scene, P.renderer, { wet: G.wet, night, elev: dusk ? 4 : G.wet ? 30 : 42, azim: dusk ? 250 : 140, radius: 2400 });
     scene.fog = new THREE.Fog(night ? 0x0a0f1c : dusk ? 0xd9a77e : G.wet ? 0x8d99a6 : 0x9dbbd8, G.wet ? 90 : night ? 600 : 1100, G.wet ? 700 : night ? 2600 : 3400);
-    const hemi = new THREE.HemisphereLight(night ? 0xd6dcff : dusk ? 0xffd2a8 : 0xdfefff, night ? 0x4a4a52 : 0x4a6b3a, night ? 1.45 : G.wet ? .9 : .45); scene.add(hemi);
+    const hemi = new THREE.HemisphereLight(night ? 0xd6dcff : dusk ? 0xffd2a8 : 0xdfefff, night ? 0x4a4a52 : 0x4a6b3a, night ? 1.45 : G.wet ? .9 : .7); scene.add(hemi); // v51: a bit more fill now the sun is properly overhead (shaded sides were near black)
     // at night the "sun" is the floodlighting: high overhead, bright, warm white
     const sun = RR.sunLight(scene, night ? new THREE.Vector3(.25, 1, .2).normalize() : sky.sun, { intensity: night ? 3.3 : dusk ? 2.1 : G.wet ? .7 : 2.8, color: night ? 0xfff1dc : dusk ? 0xffb27a : undefined, size: 34, map: [768, 768, 1024, 2048][RR.tier()] });
     if (night) P.renderer.toneMappingExposure = 1.18; // floodlit: bright and even, like the real night races
@@ -1724,11 +1736,15 @@
         const c = document.createElement("canvas"); c.width = 2048; c.height = 64; const x = c.getContext("2d"); names.forEach(([n, bg, fg], i) => { x.fillStyle = bg; x.fillRect(i * 256, 0, 256, 64); x.fillStyle = fg; x.font = "900 italic 34px -apple-system,Arial"; x.textAlign = "center"; x.textBaseline = "middle"; x.fillText(n, i * 256 + 128, 34); x.fillStyle = "rgba(0,0,0,.25)"; x.fillRect(i * 256 + 254, 0, 2, 64); });
         const t = new THREE.CanvasTexture(c); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8; t.repeat.set(1 / 12, 1); return t; })();
     const conM = std({ map: adT, roughness: .55, side: THREE.DoubleSide, envMapIntensity: .4 }); cc.map.repeat.set(1, 1);
+    // v51: the boards are one double-sided strip, so from behind (TV cameras outside the fence) the sponsor names read mirrored.
+    // The back is now plain board. wallGeo's normals face the track on the right-hand wall and away from it on the left.
+    const boardM = sd => { const m = conM.clone(); m.onBeforeCompile = sh => { sh.fragmentShader = sh.fragmentShader.replace("#include <map_fragment>", "#include <map_fragment>\n if (dot(normalize(vNormal), normalize(vViewPosition)) * " + (sd > 0 ? "1." : "-1.") + " < 0.) diffuseColor.rgb = vec3(.16, .17, .19);"); }; m.customProgramCacheKey = () => "board" + sd; return m; };
+    const boardR = boardM(1), boardL = boardM(-1);
     const fenceM = std({ map: RR.fence(), transparent: true, alphaTest: .35, side: THREE.DoubleSide, roughness: .5, metalness: .6, color: 0xc0c6cc });
     const WO = G.wallOff + HW, pitSec = i => pitSpOf(tr, tr.cum[i]) != null, onRoad = roadHash(tr);
     const clearOf = (o, keep) => i => { const q = tr.pts[i], a = tr.pts[(i - 1 + tr.n) % tr.n], b = tr.pts[(i + 1) % tr.n], dx = b[0] - a[0], dy = b[1] - a[1], L = Math.hypot(dx, dy) || 1, x = q[0] - dy / L * o, z = q[1] + dx / L * o;
       return onRoad(x, z, HW + .6, RIB_E ? RIB_E.h[i] : null) ? false : (!keep || keep(i)); };
-    [[WO, null], [-WO, G.street ? i => !pitSec(i) : i => !inPitGap(tr, tr.cum[i])]].concat(G.street ? [[-HW - 13, i => pitSec(i) && !inPitGap(tr, tr.cum[i])]] : []).forEach(([o, keep0]) => { const keep = clearOf(o, keep0); const w = new THREE.Mesh(wallGeo(tr, o, 1.05, keep), conM); w.castShadow = w.receiveShadow = true; scene.add(w); scene.add(new THREE.Mesh(fenceGeo(tr, o, 1.05, 4.2, keep), fenceM)); });
+    [[WO, null], [-WO, G.street ? i => !pitSec(i) : i => !inPitGap(tr, tr.cum[i])]].concat(G.street ? [[-HW - 13, i => pitSec(i) && !inPitGap(tr, tr.cum[i])]] : []).forEach(([o, keep0]) => { const keep = clearOf(o, keep0); const w = new THREE.Mesh(wallGeo(tr, o, 1.05, keep), o > 0 ? boardR : boardL); w.castShadow = w.receiveShadow = true; scene.add(w); scene.add(new THREE.Mesh(fenceGeo(tr, o, 1.05, 4.2, keep), fenceM)); });
     const pit0 = scene.children.length; // everything from here to the marshal posts is the pit lane and start area
     // the pit lane: fast lane, working lane with each team's painted box, pit-wall stands with the team names
     const pitM = std({ map: as.map, normalMap: as.normal, roughness: .8, color: 0xb8bcc4, side: THREE.DoubleSide }); const pl = new THREE.Mesh(pitLaneGeo(tr, -3.2, 3.2, .018), pitM); pl.receiveShadow = true; pl.name = "pitlane"; scene.add(pl);
@@ -1982,7 +1998,7 @@
     const rivals = G.ai.map(a => { const g = (G.opts.grid || []).find(q => q.d === a.d) || {}, L = g.look || {}; const m = mk(L.col || a.col, { num: g.num, pat: L.pat != null ? L.pat : g.ti, accent: L.accent, tri: L.tri, fin: L.fin, name: L.name }); scene.add(m); return m; });
     const p2mesh = G.p2 ? (() => { const g = G.p2.g, L = g.look || {}; const m = mk(L.col || g.col, { num: g.num, pat: L.pat != null ? L.pat : g.ti, accent: L.accent, tri: L.tri, fin: L.fin, name: L.name }); scene.add(m); return m; })() : null;
     const camera = new THREE.PerspectiveCamera(66, 1, .05, 3200); scene.add(camera);
-    const flare = !night && !G.wet && RR.lensFlare ? RR.lensFlare() : null; if (flare) scene.add(flare);
+    const flare = null; // v51: the lens flare drew as a dull brown block; the sky shader now draws the sun disc and its glow
     const scCar = G.mode === "race" ? RR.safetyCar() : null; if (scCar) { scCar.visible = false; scene.add(scCar); }
     // hills: put the scenery on the circuit's real heights
     let HF = RIB_E ? heightField(tr) : null;
@@ -1994,10 +2010,74 @@
       const grp = new THREE.Group(); grp.position.set(pos[0], pos[1], 0); grp.rotation.z = pos[2]; if (!car.userData.swPos) grp.scale.setScalar(.8); car.userData.body.add(grp); const spin = new THREE.Group(); grp.add(spin);
       const cm = std({ color: 0x15171b, roughness: .45, metalness: .3 });
       if (wood) { const r0 = st === "front50" ? .2 : .15, rim = new THREE.Mesh(new THREE.TorusGeometry(r0, .015, 8, 32), std({ color: st === "front50" ? 0x5b3b22 : 0x1b1b1b, roughness: .6 })); rim.rotation.y = Math.PI / 2; spin.add(rim); [0, 1, 2].forEach(k => { const sp = new THREE.Mesh(new THREE.BoxGeometry(.01, r0 * 2, .012), std({ color: 0xc0c6cc, metalness: .8, roughness: .3 })); sp.rotation.x = k * Math.PI / 3; spin.add(sp); }); }
-      else { spin.add(new THREE.Mesh(new THREE.BoxGeometry(.04, .14, .28), cm)); [-1, 1].forEach(k => { const gr = new THREE.Mesh(new THREE.CapsuleGeometry(.03, .1, 4, 8), std({ color: 0x0b0b0b, roughness: .9 })); gr.position.set(0, -.01, k * .17); spin.add(gr); });
-        const scr = new THREE.Mesh(new THREE.PlaneGeometry(.09, .05), new THREE.MeshBasicMaterial({ color: 0x22d3ee, toneMapped: false })); scr.position.set(-.021, .01, 0); scr.rotation.y = -Math.PI / 2; spin.add(scr);
-        for (let k = 0; k < 12; k++) { const led = new THREE.Mesh(new THREE.PlaneGeometry(.012, .012), new THREE.MeshBasicMaterial({ color: k < 4 ? 0x22c55e : k < 8 ? 0xef4444 : 0x3b82f6, toneMapped: false })); led.position.set(-.021, .058, -.077 + k * .014); led.rotation.y = -Math.PI / 2; spin.add(led); } }
-      swheel = { grp, spin }; }
+      else {
+        // v51: the wheel IS the onboard HUD (like a real F1 wheel): wide carbon body, big display (position, lap, delta, gear, battery
+        // ring, speed ring, mode, tyre), shift lights, rotaries, buttons, paddles, and white gloves that turn it, flick the paddles on
+        // each gear change and shake over the bumps. When you switch to Cockpit the dials shrink into it and the screen boots up.
+        const sh = new THREE.Shape(), W2 = .16, H2 = .088, r = .034;
+        sh.moveTo(-W2 + r, -H2); sh.lineTo(-.06, -H2); sh.quadraticCurveTo(0, -H2 + .026, .06, -H2); sh.lineTo(W2 - r, -H2); sh.quadraticCurveTo(W2, -H2, W2, -H2 + r);
+        sh.lineTo(W2, H2 - r); sh.quadraticCurveTo(W2, H2, W2 - r, H2); sh.lineTo(.085, H2); sh.quadraticCurveTo(0, H2 - .014, -.085, H2); sh.lineTo(-W2 + r, H2); sh.quadraticCurveTo(-W2, H2, -W2, H2 - r); sh.lineTo(-W2, -H2 + r); sh.quadraticCurveTo(-W2, -H2, -W2 + r, -H2);
+        const bg = new THREE.ExtrudeGeometry(sh, { depth: .028, bevelEnabled: true, bevelThickness: .006, bevelSize: .006, bevelSegments: 2, curveSegments: 6 }); bg.translate(0, 0, -.014); bg.rotateY(Math.PI / 2);
+        spin.add(new THREE.Mesh(bg, std({ color: 0x16181c, roughness: .36, metalness: .25, map: RR.carbon ? RR.carbon() : null })));
+        const bez = new THREE.Mesh(new THREE.PlaneGeometry(.17, .092), std({ color: 0x08090b, roughness: .3, metalness: .4 })); bez.position.set(-.0212, .004, 0); bez.rotation.y = -Math.PI / 2; spin.add(bez);
+        const rub = std({ color: 0x0c0c0d, roughness: .95 });
+        [-1, 1].forEach(k => { const gr = new THREE.Mesh(new THREE.CapsuleGeometry(.032, .11, 4, 10), rub); gr.position.set(.004, -.014, k * .176); gr.rotation.x = k * .16; spin.add(gr);
+          const pad = new THREE.Mesh(new THREE.BoxGeometry(.006, .07, .05), std({ color: 0x1f2328, roughness: .4, metalness: .5 })); pad.position.set(.034, .03, k * .115); pad.rotation.x = -k * .25; spin.add(pad); });
+        const sc = document.createElement("canvas"); sc.width = 512; sc.height = 256; const st2 = new THREE.CanvasTexture(sc); st2.colorSpace = THREE.SRGBColorSpace; st2.anisotropy = 4;
+        const scr = new THREE.Mesh(new THREE.PlaneGeometry(.158, .079), new THREE.MeshBasicMaterial({ map: st2, toneMapped: false })); scr.position.set(-.0218, .004, 0); scr.rotation.y = -Math.PI / 2; spin.add(scr);
+        const leds = []; for (let k = 0; k < 15; k++) { const led = new THREE.Mesh(new THREE.CircleGeometry(.0048, 12), new THREE.MeshBasicMaterial({ color: 0x1a1a1a, toneMapped: false })); led.position.set(-.0215, .062 - Math.abs(k - 7) * .0006, -.084 + k * .012); led.rotation.y = -Math.PI / 2; spin.add(led); leds.push(led); }
+        const knobM = std({ color: 0x9aa3ad, metalness: .8, roughness: .35 }), capC = [0xf97316, 0x22c55e, 0x3b82f6, 0xeab308];
+        [[-.06, -.118], [-.06, .118], [-.072, -.06], [-.072, .06], [.05, -.13], [.05, .13]].forEach(([y, z], i) => { const kn = new THREE.Mesh(new THREE.CylinderGeometry(.011, .011, .014, 16), knobM); kn.rotation.z = Math.PI / 2; kn.position.set(-.026, y, z); spin.add(kn);
+          const cap = new THREE.Mesh(new THREE.CircleGeometry(.0065, 12), new THREE.MeshBasicMaterial({ color: capC[i % 4], toneMapped: false })); cap.position.set(-.0335, y, z); cap.rotation.y = -Math.PI / 2; spin.add(cap); });
+        const bc = [0xef4444, 0x22c55e, 0x3b82f6, 0xfacc15, 0xf97316, 0xffffff, 0xa855f7, 0x14b8a6];
+        [[.024, -.112], [.024, .112], [.002, -.118], [.002, .118], [-.02, -.112], [-.02, .112], [-.04, -.1], [-.04, .1], [.03, -.092], [.03, .092], [-.082, -.012], [-.082, .012]].forEach(([y, z], i) => { const bt = new THREE.Mesh(new THREE.CircleGeometry(.0072, 14), new THREE.MeshBasicMaterial({ color: bc[i % 8], toneMapped: false })); bt.position.set(-.0215, y, z); bt.rotation.y = -Math.PI / 2; spin.add(bt); });
+        // gloves (white with a team-colour cuff; turn with the wheel) and forearms (re-aimed every frame from a fixed elbow to the glove)
+        const suit = new THREE.Color(G.col || "#e5e7eb"), gloveM = std({ color: 0xfff8ef, roughness: .85, envMapIntensity: .12, emissive: 0x6b6862 }), palmM = std({ color: 0x2a2d33, roughness: .9, envMapIntensity: .25 }), bandM = std({ color: suit, roughness: .7 }), armM = std({ color: suit, roughness: .75 });
+        const gloves = [-1, 1].map(k => { const gl = new THREE.Group(); gl.scale.setScalar(.8); gl.position.set(-.014, -.01, k * .176); gl.userData.base = gl.position.clone(); spin.add(gl);
+          const back = new THREE.Mesh(new THREE.SphereGeometry(.042, 16, 12), gloveM); back.scale.set(.9, 1.3, 1); back.position.set(-.014, .004, k * .004); gl.add(back);
+          const palm = new THREE.Mesh(new THREE.SphereGeometry(.036, 12, 10), palmM); palm.scale.set(.7, 1.15, .8); palm.position.set(.01, .002, 0); gl.add(palm);
+          const fing = new THREE.Group(); fing.position.set(.028, .045, -k * .01); gl.add(fing); gl.userData.fing = fing; // the paddle finger
+          const f1 = new THREE.Mesh(new THREE.CapsuleGeometry(.011, .05, 4, 8), gloveM); f1.position.set(0, -.02, -k * .03); f1.rotation.x = k * 1.2; fing.add(f1);
+          const fs = new THREE.Mesh(new THREE.CapsuleGeometry(.016, .06, 4, 8), gloveM); fs.position.set(.026, -.01, -k * .006); gl.add(fs);
+          const th = new THREE.Mesh(new THREE.CapsuleGeometry(.012, .034, 4, 8), gloveM); th.position.set(-.024, .048, -k * .024); th.rotation.x = -k * .9; gl.add(th);
+          const logo = new THREE.Mesh(new THREE.CircleGeometry(.01, 14), new THREE.MeshBasicMaterial({ color: suit })); logo.position.set(-.052, .006, k * .004); logo.rotation.y = -Math.PI / 2; gl.add(logo);
+          const cuff = new THREE.Mesh(new THREE.CylinderGeometry(.034, .036, .03, 14), bandM); cuff.position.set(-.006, -.062, k * .004); gl.add(cuff); return gl; }); // cuff sits under the hand (end-on it read as a ball)
+        const armG = new THREE.Group(); armG.visible = false; grp.add(armG); const arms = [-1, 1].map(k => { const m = new THREE.Mesh(new THREE.CylinderGeometry(.036, .05, 1, 12, 1, true), armM); m.frustumCulled = false; armG.add(m); return { m, k, el: new THREE.Vector3(-.4, -.32, k * .24) }; });
+        const tmp = new THREE.Vector3(), up = new THREE.Vector3(0, 1, 0), dir = new THREE.Vector3();
+        const ring = (x, cx, cy, R, f, col) => { x.lineCap = "round"; x.lineWidth = 11; x.strokeStyle = "#1e293b"; x.beginPath(); x.arc(cx, cy, R, Math.PI * .75, Math.PI * 2.25); x.stroke(); if (f > .005) { x.strokeStyle = col; x.beginPath(); x.arc(cx, cy, R, Math.PI * .75, Math.PI * (.75 + 1.5 * Math.min(1, f))); x.stroke(); } };
+        const draw = (d, boot) => { const x = sc.getContext("2d"), b = boot == null ? 1 : boot; x.globalAlpha = 1; x.fillStyle = "#020305"; x.fillRect(0, 0, 512, 256); if (b <= 0) { st2.needsUpdate = true; return; }
+          x.globalAlpha = Math.min(1, b * 1.6); const sw = b < 1 ? Math.sin(b * Math.PI) : 0; // boot: the gauges sweep full and back as the screen comes on
+          x.fillStyle = "#0b1220"; x.fillRect(6, 6, 500, 244); x.fillStyle = "#111a2e"; x.fillRect(6, 6, 500, 40);
+          x.textBaseline = "middle"; x.font = "bold 26px system-ui, sans-serif"; x.textAlign = "left"; x.fillStyle = "#f8fafc"; x.fillText(d.pos ? "P" + d.pos + (d.n ? "/" + d.n : "") : "", 18, 27);
+          x.textAlign = "center"; x.fillStyle = "#94a3b8"; x.font = "bold 22px system-ui, sans-serif"; x.fillText(d.lap ? "LAP " + d.lap + (d.laps ? "/" + d.laps : "") : "", 256, 27);
+          x.textAlign = "right"; x.fillStyle = d.dlt == null ? "#64748b" : d.dlt <= 0 ? "#22c55e" : "#ef4444"; x.fillText(d.dlt == null ? "--.---" : (d.dlt > 0 ? "+" : "") + d.dlt.toFixed(3), 494, 27);
+          ring(x, 92, 150, 58, b < 1 ? sw : d.bat == null ? 0 : d.bat, d.bat != null && d.bat < .2 ? "#f97316" : "#22c55e"); ring(x, 420, 150, 58, b < 1 ? sw : d.rpm, d.rpm > .93 ? "#a855f7" : d.rpm > .7 ? "#ef4444" : "#38bdf8");
+          x.textAlign = "center"; x.fillStyle = "#f8fafc"; x.font = "bold 34px system-ui, sans-serif"; x.fillText(d.bat == null ? "--" : Math.round(d.bat * 100) + "%", 92, 146); x.font = "bold 15px system-ui, sans-serif"; x.fillStyle = "#94a3b8"; x.fillText("BATT", 92, 182);
+          x.fillStyle = "#f8fafc"; x.font = "bold 36px system-ui, sans-serif"; x.fillText(String(d.kmh), 420, 146); x.font = "bold 15px system-ui, sans-serif"; x.fillStyle = "#94a3b8"; x.fillText(d.unit || "KM/H", 420, 182);
+          x.fillStyle = "#f8fafc"; x.font = "bold 128px system-ui, sans-serif"; x.fillText(b < 1 ? "–" : d.gear, 256, 138);
+          x.font = "bold 20px system-ui, sans-serif"; x.fillStyle = d.mode ? "#0ea5e9" : "#1e293b"; x.fillRect(176, 206, 160, 32); x.fillStyle = d.mode ? "#f0f9ff" : "#94a3b8"; x.fillText(d.mode ? "STRAIGHT MODE" : "CORNER MODE", 256, 223);
+          if (d.ty) { x.fillStyle = d.ty.c; x.beginPath(); x.arc(40, 222, 13, 0, Math.PI * 2); x.fill(); x.fillStyle = "#0b1220"; x.font = "bold 15px system-ui, sans-serif"; x.fillText(d.ty.l, 40, 223); x.textAlign = "left"; x.fillStyle = "#e2e8f0"; x.font = "bold 18px system-ui, sans-serif"; x.fillText(d.ty.life + "%", 60, 223); }
+          st2.needsUpdate = true; };
+        draw({ gear: "N", kmh: 0, rpm: 0 }, 0);
+        swheel = { grp, spin, leds, draw, armG, gloves, last: 0, lastT: 0, bootT: 0, gear: null, flick: [0, 0], tick(G2, c) {
+          const now = performance.now(), g = gearOf(G2);
+          if (!this.was) { this.bootT = now; this.gear = g.gear; } this.on = true; // (re)entering the onboard view: boot the screen
+          const boot = Math.min(1, (now - this.bootT) / 900);
+          if (this.gear != null && g.gear !== this.gear) this.flick[g.gear > this.gear ? 1 : 0] = now; this.gear = g.gear; // upshift = right paddle, downshift = left
+          const lit = boot < 1 ? 0 : Math.round(g.rpm * 15), fl = g.rpm > .95 && g.gear < 7 && Math.floor(now / 70) % 2;
+          leds.forEach((l, i) => l.material.color.setHex(i >= lit ? 0x1a1a1a : fl ? 0xa855f7 : i < 5 ? 0x22c55e : i < 10 ? 0xef4444 : 0x3b82f6));
+          if (now - this.last > 80 || boot < 1) { this.last = now; const t = G2.tyre;
+            draw({ gear: String(g.shown), kmh: Math.round(c.v * (G2.cfg.units === "mph" ? 2.237 : 3.6)), unit: G2.cfg.units === "mph" ? "MPH" : "KM/H", rpm: g.rpm, mode: !!G2.slm, bat: G2.noHyb || G2.bat == null ? null : G2.bat,
+              pos: G2.whl && G2.whl.pos, n: G2.whl && G2.whl.n, lap: G2.whl && G2.whl.lap, laps: G2.whl && G2.whl.laps, dlt: G2.delta && G2.delta.until > G2.clock ? G2.delta.d : null,
+              ty: t && TY[t.c] ? { c: TY[t.c].c, l: t.c, life: Math.max(0, Math.round((1 - (t.w || 0)) * 100)) } : null }, boot); }
+          const sp = Math.min(1, c.v / 85), off = (c.off || 0) > 0;
+          gloves.forEach((gl, i) => { const B = gl.userData.base, k = i ? 1 : -1, e = Math.max(0, 1 - (now - this.flick[i]) / 160), pull = Math.sin(e * Math.PI);
+            const jig = (sp * .0011 + (off ? .0035 : 0)) * Math.sin(now * .05 + i * 1.9);
+            gl.position.set(B.x - pull * .006, B.y + jig, B.z); gl.userData.fing.rotation.y = -k * pull * .5; gl.userData.fing.position.x = .028 + pull * .01; });
+          grp.updateWorldMatrix(true, true); arms.forEach((A, i) => { gloves[i].getWorldPosition(tmp); grp.worldToLocal(tmp); tmp.x -= .048; tmp.y -= .044;
+            dir.subVectors(tmp, A.el); const L = dir.length(); A.m.scale.set(1, L, 1); A.m.position.copy(A.el).addScaledVector(dir, .5); A.m.quaternion.setFromUnitVectors(up, dir.normalize()); }); } };
+      }
+      if (!swheel) swheel = { grp, spin }; }
     const cockpit = new THREE.Group(); camera.add(cockpit); cockpit.position.set(0, -.34, -.62);
     const wheel = new THREE.Group(); cockpit.add(wheel);
     const carbonM = std({ color: 0x15171b, roughness: .4, metalness: .3, map: RR.carbon() });
@@ -2016,7 +2096,10 @@
     const smoke = [...Array(28)].map(() => { const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: smokeT, transparent: true, opacity: 0, depthWrite: false, color: G.wet ? 0xdce4ec : 0xeeeeee })); s.visible = false; scene.add(s); return { s, life: 0, vx: 0, vz: 0 }; });
     // v49: on Medium, trackside scenery drawn as instanced meshes (trees, tyre walls, stands) stops casting real-time shadows; cars keep theirs
     if (RR.tier() <= 1) scene.traverse(o => { if (o.isInstancedMesh && o.castShadow) o.castShadow = false; });
-    return { real: true, P, renderer: P.renderer, scene, camera, skyObj: sky.skyObj, clouds: sky.clouds, envTick: ENVB.tick, swheel, car, ghost, rivals, rl, cols, rain, cockpit, wheel, sun, lamps, crowd, sparks, spPos, spVel, spLife, smoke, slotG, crews: {}, boxTeam, garCrew, pose: poseReal, extra: extraReal, wxR: G.wx ? { road, rubM, hemi, storm, sunI: sun.intensity, hemiI: hemi.intensity, fogC: scene.fog.color.clone(), fogN: scene.fog.near, fogF: scene.fog.far, gain: sky.skyObj && sky.skyObj.material.uniforms && sky.skyObj.material.uniforms.uGain ? sky.skyObj.material.uniforms.uGain.value : null, rs: 0 } : null, Y: HF ? HF.Y : null, scCar, flare, flareDir: sky.sun.clone().normalize(), windU, p2mesh };
+    // v51 fix: the sun follows the car along a fixed direction, taken from the sky BEFORE anything moves the light. The old code worked
+    // it out after moving the light to the car, so the "sun" pointed at the car's map position: almost flat, grazing light everywhere.
+    const sunDir = sun.position.clone().normalize();
+    return { sunDir, real: true, P, renderer: P.renderer, scene, camera, skyObj: sky.skyObj, clouds: sky.clouds, envTick: ENVB.tick, swheel, car, ghost, rivals, rl, cols, rain, cockpit, wheel, sun, lamps, crowd, sparks, spPos, spVel, spLife, smoke, slotG, crews: {}, boxTeam, garCrew, pose: poseReal, extra: extraReal, wxR: G.wx ? { road, rubM, hemi, storm, sunI: sun.intensity, hemiI: hemi.intensity, fogC: scene.fog.color.clone(), fogN: scene.fog.near, fogF: scene.fog.far, gain: sky.skyObj && sky.skyObj.material.uniforms && sky.skyObj.material.uniforms.uGain ? sky.skyObj.material.uniforms.uGain.value : null, rs: 0 } : null, Y: HF ? HF.Y : null, scCar, flare, flareDir: sky.sun.clone().normalize(), windU, p2mesh };
   }
   const X_merge = list => window.THREEX.mergeGeometries(list.map(g => g.index ? g.toNonIndexed() : g));
   // ---------- the car moving on its suspension, and damage you can see ----------
@@ -2135,7 +2218,7 @@
     if (V.windU) V.windU.value = G.clock;
     if (V.skyObj) V.skyObj.position.copy(V.camera.position); if (V.clouds) V.clouds.position.set(V.camera.position.x, 0, V.camera.position.z);
     // the sun's shadow box follows you
-    const cy = V.car.position.y; V.sun.target.position.set(c.x, cy, c.y); V.sun.position.copy(V.sun.target.position).addScaledVector(V.sunDir || (V.sunDir = V.sun.position.clone().normalize()), 220);
+    const cy = V.car.position.y; V.sun.target.position.set(c.x, cy, c.y); V.sun.position.copy(V.sun.target.position).addScaledVector(V.sunDir, 220);
     V.P.fx.uniforms.uBlur.value = GP.settings().blur === false || GP.Real.tier() <= 1 || (G.replay && G.replay.photo) || G.show ? 0 : G.cam === "chase" || G.cam === "far" || G.cam === "tcam" ? U.clamp((c.v - 55) / 40, 0, 1) * .55 + (G.boost ? .25 : 0) : U.clamp((c.v - 60) / 50, 0, 1) * .3;
     const LS = lampState(G); V.lamps.forEach(L => { const on = L.c === "rep" ? LS.rep[L.k] : LS[L.c][L.k]; if (L.c === "rep") L.m.emissive.setHex(on === "b" ? 0x2f6bff : on === "g" ? 0x18e05a : 0xff1a12); L.m.emissiveIntensity = on ? 9 : 0; });
     updateCrews(V, G, dt); (V.envTick || []).forEach(f => f(G.clock));
@@ -2538,7 +2621,7 @@
     [[s1, H - hh, G.car, V.car], [s2, 0, G2.car, V.p2mesh]].forEach(([sn, y, c, mesh]) => {
       cam.position.copy(sn.p); cam.quaternion.copy(sn.q); cam.fov = sn.f; cam.aspect = W / hh; cam.updateProjectionMatrix(); cam.updateMatrixWorld();
       if (V.skyObj) V.skyObj.position.copy(cam.position); if (V.clouds) V.clouds.position.set(cam.position.x, 0, cam.position.z);
-      if (V.sun) { V.sun.target.position.set(c.x, mesh.position.y, c.y); V.sun.position.copy(V.sun.target.position).addScaledVector(V.sunDir || (V.sunDir = V.sun.position.clone().normalize()), 220); V.sun.target.updateMatrixWorld(); }
+      if (V.sun) { V.sun.target.position.set(c.x, mesh.position.y, c.y); V.sun.position.copy(V.sun.target.position).addScaledVector(V.sunDir, 220); V.sun.target.updateMatrixWorld(); }
       if (V.flare) V.flare.visible = false;
       R.setViewport(0, y, W, hh); R.setScissor(0, y, W, hh); R.render(V.scene, cam);
     });
@@ -3202,14 +3285,14 @@
       if (G.clock - (G.towerT || 0) > .25) {
         G.towerT = G.clock;
         const order = standingsNow(G), mi = order.findIndex(x => x.mine), from = U.clamp(mi - 3, 0, Math.max(0, order.length - 8));
-        const pr = $("ptPosR"); if (pr) pr.innerHTML = `<b>${mi + 1}</b><small>/ ${order.length}</small>`;
+        const pr = $("ptPosR"); if (pr) pr.innerHTML = `<b>${mi + 1}</b><small>/ ${order.length}</small>`; G.whl = { pos: mi + 1, n: order.length, lap: Math.max(1, Math.min(G.laps, lapNo + 1)), laps: G.laps }; // v51: for the steering-wheel display
         $("ptLeft").innerHTML = (h25 ? towerHead(G, `LAP <b>${Math.max(1, Math.min(G.laps, lapNo + 1))}</b> / ${G.laps}`) : `<div class="pt-pos">P${mi + 1}<small>/${order.length}</small></div>`) + order.slice(from, from + 8).map((x, i) => {
           const L0 = order[0], gs = x.fin != null && L0.fin != null ? x.fin - L0.fin : (L0.fin != null ? G.laps * G.tr.len : L0.dist) - x.dist;
           const gap = x.dnf ? "OUT" : i + from === 0 ? "Leader" : x.pit ? "PIT" : "+" + Math.max(0, x.fin != null && L0.fin != null ? gs : gs / Math.max(20, G.car.v || 60)).toFixed(1);
           return `<div class="pt-row ${x.mine ? "me" : ""}"><b>${i + from + 1}</b><i style="background:${x.col}"></i><span>${U.esc(h25 ? surname(G, x) : x.ab)}</span><u style="border-color:${TY[x.ty.c].c}">${x.ty.c}</u><em>${gap}</em></div>`; }).join("");
       }
     } else $("ptLeft").innerHTML = (h25 && G.opt ? towerHead(G, G.lapsDone.length ? `BEST <b>${fmt(G.best)}</b>` : "OUT LAP") : "") + (G.opt ? `<div class="pt-row"><span>Perfect lap</span><em>${fmt(G.opt)}</em></div>` + G.lapsDone.slice(-8).map((l, i) => `<div class="pt-row ${l === G.best ? "me" : ""}"><b>${G.lapsDone.length > 8 ? G.lapsDone.length - 8 + i + 1 : i + 1}</b><span>${fmt(l)}</span><em>${(l / G.opt * 100).toFixed(1)}%</em></div>`).join("") : "");
-    if (!race) { const pr = $("ptPosR"); if (pr) pr.innerHTML = `<small>LAP</small><b>${G.lapsDone.length + (G.lapOn ? 1 : 0)}</b>`; }
+    if (!race) { const pr = $("ptPosR"); if (pr) pr.innerHTML = `<small>LAP</small><b>${G.lapsDone.length + (G.lapOn ? 1 : 0)}</b>`; G.whl = { lap: G.lapsDone.length + (G.lapOn ? 1 : 0) }; }
     const mm = $("ptMini"); if (mm && G.cfg.minimap) miniMap(mm, G);
   }
   function endQuali() {

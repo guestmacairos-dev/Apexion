@@ -29,7 +29,7 @@
       fragmentShader: `uniform sampler2D tDiffuse; uniform float uBlur, uVig, uSat, uCon, uT, uCA, uTone; varying vec2 vUv;
         void main(){ vec2 d = vUv - vec2(.5, .55); vec4 c = vec4(0.); float tot = 0.;
           if (uBlur < .0005) c = texture2D(tDiffuse, vUv); // v48: no speed blur (menus, cockpit, Medium, setting off) = 1 texture read instead of 8
-          else { for (int i = 0; i < 8; i++) { float k = float(i) / 7.; float w = 1. - k * .5; c += texture2D(tDiffuse, vUv - d * uBlur * k * .12) * w; tot += w; } c /= tot; } vec2 ca = (vUv - .5) * .0016 * uCA; c.r = mix(c.r, texture2D(tDiffuse, vUv + ca).r, .8); c.b = mix(c.b, texture2D(tDiffuse, vUv - ca).b, .8);
+          else { float m = smoothstep(.16, .5, length(d)); for (int i = 0; i < 8; i++) { float k = float(i) / 7.; float w = 1. - k * .5; c += texture2D(tDiffuse, vUv - d * uBlur * m * k * .1) * w; tot += w; } c /= tot; } // v51: blur only towards the edges; your car and the road ahead stay sharp vec2 ca = (vUv - .5) * .0016 * uCA * smoothstep(.25, .6, length(vUv - .5)); // v51: colour fringing only near the corners c.r = mix(c.r, texture2D(tDiffuse, vUv + ca).r, .8); c.b = mix(c.b, texture2D(tDiffuse, vUv - ca).b, .8);
           float v = smoothstep(.95, .35, length(vUv - .5)); c.rgb *= mix(1., v, uVig);
           // colour grade (scene-linear, before tone mapping): a touch more saturation and contrast, like a broadcast feed
           float l = dot(c.rgb, vec3(.2126, .7152, .0722)); c.rgb = max(mix(vec3(l), c.rgb, uSat), 0.);
@@ -69,13 +69,17 @@
           void main(){ float y = max(vP.y, 0.); vec3 c = mix(vec3(.05,.07,.13), vec3(.006,.01,.03), pow(y, .5)); vec3 q = floor(vP * 420.); float s = step(.9975, h(q)) * y; gl_FragColor = vec4(c + s * .8, 1.); }` });
       skyObj = new THREE.Mesh(g, m);
     } else {
-      skyObj = new (X().Sky)(); skyObj.scale.setScalar(o.radius || 2000);
-      const u = skyObj.material.uniforms;
-      u.turbidity.value = o.wet ? 12 : 1.4; u.rayleigh.value = o.wet ? 3.5 : 3.2; u.mieCoefficient.value = o.wet ? .02 : .003; u.mieDirectionalG.value = .8;
-      u.sunPosition.value.copy(sun);
-      // the stock sky is far brighter than our sun light: scale it down so it reads blue and doesn't flood the scene
-      u.uGain = { value: o.wet ? .62 : .62 };
-      skyObj.material.fragmentShader = "uniform float uGain;\n" + skyObj.material.fragmentShader.replace("gl_FragColor = vec4( retColor, 1.0 );", "gl_FragColor = vec4( retColor * uGain, 1.0 );");
+      // v51: our own sky shader instead of the stock physical sky, which came out washed-out white: deep blue overhead, a soft
+      // haze at the horizon, a warm glow round the sun. It looks the same on every GPU and costs less on tablets.
+      const wet = !!o.wet, dusk = (o.elev != null && o.elev < 10);
+      const g = new THREE.SphereGeometry(o.radius || 2000, 48, 24), m = new THREE.ShaderMaterial({ side: THREE.BackSide, depthWrite: false, fog: false,
+        uniforms: { uSun: { value: sun.clone() }, uGain: { value: 1 }, uTop: { value: new THREE.Color(wet ? 0x5d6872 : dusk ? 0x2a3d6b : 0x2f6fd0) }, uHor: { value: new THREE.Color(wet ? 0x98a2ab : dusk ? 0xf0a878 : 0xb9d6ef) }, uGlow: { value: new THREE.Color(wet ? 0xb8bec4 : dusk ? 0xffb070 : 0xfff2d8) } },
+        vertexShader: "varying vec3 vP; void main(){ vP = normalize(position); gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); gl_Position.z = gl_Position.w; }", // drawn at the far plane, so reflection probes (short range) still see it
+        fragmentShader: `uniform vec3 uSun, uTop, uHor, uGlow; uniform float uGain; varying vec3 vP;
+          void main(){ float y = clamp(vP.y, -.2, 1.); float t = pow(max(y, 0.), .45); vec3 c = mix(uHor, uTop, t);
+            float sd = max(dot(normalize(vP), normalize(uSun)), 0.); c += uGlow * (pow(sd, 8.) * .35 + pow(sd, 220.) * 1.6);
+            c = mix(c, uHor * .92, smoothstep(.02, -.15, y)); gl_FragColor = vec4(c * uGain, 1.); }` });
+      skyObj = new THREE.Mesh(g, m); skyObj.material.uniforms.uGain.value = 1;
     }
     scene.add(skyObj);
     // a layer of fair-weather clouds on a dome
@@ -94,7 +98,7 @@
     }
     // reflections: render the sky (plus a grey overcast tint when wet) into a pre-filtered environment
     const pm = new THREE.PMREMGenerator(rnd), es = new THREE.Scene();
-    const clone = skyObj.clone(); es.add(clone);
+    const clone = skyObj.clone(); if (!o.night && clone.material.uniforms && clone.material.uniforms.uGain) { clone.material = clone.material.clone(); clone.material.uniforms.uGain.value = o.wet ? 1.3 : 1.45; } es.add(clone); // v51: the reflections use a brighter copy of the sky, so ambient light matches what the old (white) sky gave, now tinted blue
     if (o.night) { const lamp = new THREE.Mesh(new THREE.SphereGeometry(300, 8, 8), new THREE.MeshBasicMaterial({ color: 0xfff3d6 })); lamp.position.set(0, 2600, 0); es.add(lamp); }
     if (o.wet) { const cl = new THREE.Mesh(new THREE.SphereGeometry(40, 16, 8), new THREE.MeshBasicMaterial({ color: 0x8a96a3, side: THREE.BackSide, transparent: true, opacity: .55 })); es.add(cl); }
     // the ground half of the reflections is dark grass and tarmac, not more bright sky (this is what kept everything washed out)
@@ -114,7 +118,7 @@
     const l = new THREE.DirectionalLight(o.color || 0xfff4e5, o.intensity == null ? 2.6 : o.intensity);
     l.position.copy(sun).multiplyScalar(200); l.castShadow = true;
     const s = o.size || 40; Object.assign(l.shadow.camera, { left: -s, right: s, top: s, bottom: -s, near: 1, far: 600 });
-    const mp = o.map || [1024, 1024, 2048, 4096][R.tier()]; l.shadow.mapSize.set(mp, mp); // v48: Ultra gets sharper shadows, Medium cheaper ones l.shadow.bias = -.0004; l.shadow.normalBias = .02;
+    const mp = o.map || [1024, 1024, 2048, 4096][R.tier()]; l.shadow.mapSize.set(mp, mp); l.shadow.bias = -.0004; l.shadow.normalBias = .02; // v48: Ultra gets sharper shadows, Medium cheaper ones (v51 fix: the bias settings had ended up inside this comment)
     scene.add(l, l.target);
     return l;
   };
@@ -214,7 +218,7 @@
     return { broadCrown: M(bl), broadTrunk, firCrown: M(cf), firTrunk: pineTrunk };
   })());
   // foliage material: leaf cards with alpha cut-outs, lit softly, swaying a touch in the wind
-  R.foliageMat = (map, uT) => { const m = new THREE.MeshStandardMaterial({ map, alphaTest: .42, side: THREE.DoubleSide, roughness: .82, metalness: 0, envMapIntensity: .35 });
+  R.foliageMat = (map, uT) => { const m = new THREE.MeshStandardMaterial({ map, alphaTest: .42, side: THREE.DoubleSide, roughness: .82, metalness: 0, envMapIntensity: .35, emissive: 0x9fbf6a, emissiveMap: map, emissiveIntensity: .32 }); // v51: light through the leaves, so shaded crowns are deep green instead of black
     m.onBeforeCompile = sh => { sh.uniforms.uT = uT; sh.vertexShader = "uniform float uT;\n" + sh.vertexShader.replace("#include <begin_vertex>", "#include <begin_vertex>\n#ifdef USE_INSTANCING\n float ph = instanceMatrix[3].x * .07 + instanceMatrix[3].z * .05;\n#else\n float ph = 0.;\n#endif\n transformed.x += sin(uT * 1.3 + ph + position.y * .3) * .06 * max(0., position.y - 3.);\n transformed.z += cos(uT * 1.1 + ph) * .05 * max(0., position.y - 3.);"); };
     m.customProgramCacheKey = () => "foliage"; return m; };
   // people for the stands: a strip of 16 different fans, drawn once
@@ -520,7 +524,11 @@
     const D = window.CAR26; if (!D) return (cache.c26 = null);
     const bin = (b, T) => { const s = atob(b), u = new Uint8Array(s.length); for (let i = 0; i < s.length; i++) u[i] = s.charCodeAt(i); return new T(u.buffer); };
     const pos = new THREE.BufferAttribute(bin(D.pos, Float32Array), 3), nrm = new THREE.BufferAttribute(bin(D.nrm, Int8Array), 3, true), pm = new THREE.BufferAttribute(bin(D.pm, Uint8Array), 1, true);
-    const IA = D.i32 ? Uint32Array : Uint16Array, part = k => { const g = new THREE.BufferGeometry(); g.setAttribute("position", pos); g.setAttribute("normal", nrm); g.setAttribute("pm", pm); g.setIndex(new THREE.BufferAttribute(bin(D[k], IA), 1)); g.computeBoundingBox(); g.computeBoundingSphere(); return g; };
+    { const P = pos.array, M = pm.array; for (let i = 0, n = P.length / 3; i < n; i++) { const x = P[i * 3], y = P[i * 3 + 1], z = P[i * 3 + 2]; if (x > -.02 && x < 1.06 && Math.abs(z) < .42 && y > (x > .85 ? .79 : .83)) M[i] = 0; } } // v51: black carbon halo, like the real cars (it was body colour)
+    const IA = D.i32 ? Uint32Array : Uint16Array, part = k => { const g = new THREE.BufferGeometry(); g.setAttribute("position", pos); g.setAttribute("normal", nrm); g.setAttribute("pm", pm); g.setIndex(new THREE.BufferAttribute(bin(D[k], IA), 1)); // v51 fix: the parts share one vertex buffer, so three's computeBoundingBox() measured the WHOLE car (it ignores the index) and the
+      // DRS flap's hinge landed on the nose: opening it in Straight Mode swung the rear wing 2 m into the sky. Measure each part's own triangles.
+      const ix = g.index.array, bb = new THREE.Box3(), v = new THREE.Vector3(); for (let i = 0; i < ix.length; i++) bb.expandByPoint(v.fromBufferAttribute(pos, ix[i]));
+      g.boundingBox = bb; g.boundingSphere = bb.getBoundingSphere(new THREE.Sphere()); return g; };
     return (cache.c26 = { body: part("body"), fwL: part("fwL"), fwR: part("fwR"), flap: part("flap"), lo: D.lo ? part("lo") : null });
   }
   R.f1Car = (col, o = {}) => {
@@ -599,7 +607,7 @@
     const blob = new THREE.Mesh(new THREE.PlaneGeometry(6.2, 2.4), new THREE.MeshBasicMaterial({ map: R.blobTex(), transparent: true, depthWrite: false, opacity: .55 })); blob.rotation.x = -Math.PI / 2; blob.position.y = .02; g.add(blob);
     // far away: one simplified mesh instead of the full model (a big saving with 21 rivals on screen), no shadow
     let lod = null; if (C.lo) { const lo = new THREE.Mesh(C.lo, paintM); lo.visible = false; lo.castShadow = false; body.add(lo); lod = { lo, hi: body.children[0], far: false }; }
-    g.userData = { body, fw, rw, flap, wheels, stripeM, rainM, paintM, c26: true, lod };
+    g.userData = { body, fw, rw, flap, wheels, stripeM, rainM, paintM, c26: true, lod, helmet: [hm, vm], eye: [.36, .9], swPos: [.66, .74, .3] }; // v51: onboard eye behind the halo (was inside it), wheel at arm's length
     return g;
   }
   const HELM26 = [.42, .78]; // where the driver's head sits in the 2026 car (x, y)

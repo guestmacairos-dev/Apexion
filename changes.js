@@ -2,8 +2,18 @@
 // the version you last played (kept in your settings, so it works in the Mac app and on the website).
 // To add a version: put it at the top of the list and bump GP.VERSION (and VERSION in bugs.js).
 (() => {
-  GP.VERSION = "50";
+  GP.VERSION = "51";
   const CHANGES = [
+    { v: "51", items: [
+      "F1 lighting rebuilt: the sun now really shines from the sky (it was stuck near the horizon), so the track, grass and cars are properly lit with real shadows.",
+      "New blue sky with a sun glow, and the cars and track reflect it. Dusk and wet races get their own skies.",
+      "Speed blur only at the edges of the screen now, so your car and the road ahead stay sharp at full speed.",
+      "Fixed: on straights the rear wing flew up into the sky when Straight Mode opened it. It now opens in place.",
+      "New Cockpit view: you sit low behind the halo with a big F1 steering wheel in front of you. The wheel IS your HUD: position, lap, gap, gear, battery and rev rings, mode and tyre. When you switch to it, the dials shrink down into the wheel and its screen boots up.",
+      "Your gloved hands turn the wheel, flick the paddles on every gear change and shake over bumps and kerbs. The halo is now black carbon like the real cars.",
+      "TV cameras no longer film through the catch fence, and the backs of the ad boards are plain instead of showing backwards writing.",
+      "Trees look green and leafy in the sun instead of going dark underneath.",
+    ] },
     { v: "50", items: [
       "Football substitutions: pause the match to bring players on (5 per team). Your change happens at the next break in play, and the sub comes on fresh. The AI subs tired players and throws on an attacker when chasing a game.",
       "Football fatigue: players tire over the match. Tired players are slower, turn slower, pass worse and react later, so subs matter.",
