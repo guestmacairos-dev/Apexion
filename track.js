@@ -976,6 +976,9 @@
       if (tow < 40 && a.prof.v[idx] > G.m.vmax * .9) target *= 1 + .022 * (1 - tow / 40); }
     // v50: committed to a move, an aggressive driver brakes later (carries a little more speed); a consistent one plays it safe
     if (a.passT > 0 && !form && persOf(a).lunge) target *= 1 + persOf(a).lunge;
+    // v53: a car stranded on the track ahead: lift for the double yellows and steer round it on the side with more room
+    if (!form) { const len = tr.len; G.ai.forEach(w => { if (!w.wreck || w.hide || w === a || Math.abs(w.lane) > HW + 1) return; const g = (((w.dist - a.dist) % len) + len) % len, wl = w.lane, ov = Math.abs(wl - myLat);
+        if (g > 0 && g < 230 && ov < 3.4) { const side = Math.abs(wl) < 1 ? (myLat >= wl ? 1 : -1) : -Math.sign(wl); a.laneT = U.clamp(wl + side * 3.6, -HW + 1.4, HW - 1.4) - (a.rlk || 0) * rlAt(tr, a.dist); a.passT = Math.max(a.passT, 1.2); target *= .85; if (g < 10 && ov < 2.2) a.v = Math.min(a.v, 9); } }); }
     // don't drive into the back of anyone: whoever's ahead in your line, you can only close on them as fast as you could stop
     if (!form) { let fol = null, fg = 1e9; G.all.forEach(o => { if (o === a || o.pit) return; const g = o.dist - a.dist; if (g > 0 && g < 80 && Math.abs(LAT(o) - myLat) < 2.3 && g < fg) { fg = g; fol = o; } });
       if (fol && fg < 25 && a.prof.v[idx] < G.m.vmax * .8) target *= 1 - .012 * (1 - fg / 25); // dirty air in the corners
@@ -1065,7 +1068,7 @@
     aiContacts(G);
     const c = G.car; if (c.pit) return;
     G.ai.forEach(a => {
-      if (a.pit) return;
+      if (a.pit || a.hide || (a.wreck && a.wreck.lift > .8)) return; // v53: hidden cars (craned away) can't be hit
       const dx = c.x - a.x, dy = c.y - a.y, al = dx * Math.cos(a.h) + dy * Math.sin(a.h), lat = -dx * Math.sin(a.h) + dy * Math.cos(a.h);
       // cars are about 5.5 m long and 2 m wide
       if (Math.abs(al) < 5.2 && Math.abs(lat) < 1.95) {
@@ -1078,7 +1081,8 @@
           // where the other car is, in your car's frame, decides what breaks
           const ox = a.x - c.x, oy = a.y - c.y, L = Math.hypot(ox, oy) || 1, fwd = (ox * Math.cos(c.h) + oy * Math.sin(c.h)) / L, la = (-ox * Math.sin(c.h) + oy * Math.cos(c.h)) / L;
           G.lastHit = G.clock; G.shake = .3; G.hit = { t: G.clock, k: Math.min(1, hit / 25) }; impact(G, fwd, la, hit * 1.15 + (Math.abs(fwd) < .55 ? 4 : 0));
-          if (!G.lastInc || G.clock - G.lastInc > 6) { G.lastInc = G.clock; incident(G, a, fwd, la, hit); }
+          if (a.dnf) { if (hit > 8) impact(G, fwd, la, hit * .5); G.shake = .55; if (!G.wreckHitT || G.clock - G.wreckHitT > 5) { G.wreckHitT = G.clock; flash(G, "You hit the stranded car!", "bad", 2.5); radio(G, "You've hit " + a.ab + "'s car! Check for damage.", 3); } } // v53: no 'incident' (nobody to blame but you), just a big hit
+          else if (!G.lastInc || G.clock - G.lastInc > 6) { G.lastInc = G.clock; incident(G, a, fwd, la, hit); }
         }
       }
     });
@@ -1086,6 +1090,57 @@
 
   // ---------- 3D world (bright, clean, low-poly) ----------
   const flat = c => new THREE.MeshLambertMaterial({ color: c, flatShading: true });
+  // v53: marshals and the recovery crane for crashed cars (original low-poly figures; built only when a crash happens)
+  let MARSH = null;
+  function marshalKit() {
+    if (MARSH) return MARSH; const B = (w, h, d, y) => { const g = new THREE.BoxGeometry(w, h, d); g.translate(0, y, 0); return g; };
+    MARSH = { leg: B(.15, .82, .17, -.41), arm: B(.11, .66, .12, -.31), body: B(.44, .62, .26, 0), head: new THREE.SphereGeometry(.12, 10, 8), cap: new THREE.SphereGeometry(.13, 10, 6, 0, Math.PI * 2, 0, Math.PI / 2),
+      orange: flat(0xff6a13), dark: flat(0x2a2f38), skin: flat(0xc99a77), white: flat(0xf3f4f6), yellow: flat(0xfacc15), steel: flat(0x6b7280) };
+    return MARSH;
+  }
+  function makeMarshal() {
+    const K = marshalKit(), g = new THREE.Group(), torso = new THREE.Group(); torso.position.y = 1.0; g.add(torso);
+    const body = new THREE.Mesh(K.body, K.orange); body.position.y = .31; torso.add(body);
+    const head = new THREE.Mesh(K.head, K.skin); head.position.y = .76; torso.add(head); const cap = new THREE.Mesh(K.cap, K.white); cap.position.y = .79; torso.add(cap);
+    const limb = (geo, mat, x, y, par) => { const pv = new THREE.Group(); pv.position.set(x, y, 0); pv.add(new THREE.Mesh(geo, mat)); par.add(pv); return pv; };
+    const legs = [limb(K.leg, K.orange, -.11, 1.0, g), limb(K.leg, K.orange, .11, 1.0, g)], arms = [limb(K.arm, K.orange, -.29, .58, torso), limb(K.arm, K.orange, .29, .58, torso)];
+    [legs[0], legs[1]].forEach(l => { const boot = new THREE.Mesh(new THREE.BoxGeometry(.16, .1, .26), K.dark); boot.position.set(0, -.82, .04); l.add(boot); });
+    g.traverse(o => { if (o.isMesh) o.castShadow = true; }); g.userData = { torso, legs, arms }; return g;
+  }
+  function makeCrane() {
+    const K = marshalKit(), g = new THREE.Group(), mast = new THREE.Mesh(new THREE.BoxGeometry(.7, 10, .7), K.yellow); mast.position.y = 5; g.add(mast);
+    const base = new THREE.Mesh(new THREE.BoxGeometry(2.6, .8, 3.4), K.yellow); base.position.y = .4; g.add(base);
+    const boom = new THREE.Mesh(new THREE.BoxGeometry(.45, .45, 1), K.yellow), cable = new THREE.Mesh(new THREE.CylinderGeometry(.03, .03, 1, 5), K.dark), hook = new THREE.Mesh(new THREE.BoxGeometry(1.8, .12, .9), K.steel);
+    [boom, cable, hook].forEach(m => { m.frustumCulled = false; }); g.add(boom, cable, hook); g.traverse(o => { if (o.isMesh) o.castShadow = true; }); g.userData = { boom, cable, hook }; return g;
+  }
+  function wreckRender(V, G) {
+    const tr = G.tr, len = tr.len, crews = V.wcrews || (V.wcrews = new Map()), WO = (G.wallOff || 13) + HW;
+    const wp = (sAt, lat) => { const p = atSmooth(tr, ((sAt % len) + len) % len / len); return [p.x - Math.sin(p.ang) * lat, p.y + Math.cos(p.ang) * lat]; };
+    const live = new Set();
+    G.ai.forEach((a, i) => { const W = a.wreck; if (!W || W.ph === "wait" || W.ph === "done") return; const m = V.rivals[i]; if (!m) return; live.add(a.d);
+      let C = crews.get(a.d); if (!C) { C = { men: [0, 1, 2, 3].map(makeMarshal), crane: makeCrane() }; C.men.forEach(o => V.scene.add(o)); V.scene.add(C.crane); crews.set(a.d, C); }
+      const y0 = m.position.y - (W.lift || 0), sd = W.sd, t = G.clock, ph = W.ph, k = Math.min(1, (t - W.t) / (WRECK_T[ph] || 1));
+      const slotLat = (W.ph === "push" ? a.lane : W.l0 != null ? W.sd * (HW + 5) : a.lane) - sd * 1.75, homeLat = sd * (WO - 1.2), standLat = sd * (HW + 5) - sd * 4.2;
+      C.men.forEach((o, j) => { const al = [-2.3, -.8, .8, 2.3][j], home = [-7, -2.5, 2.5, 7][j]; let lat, s2, mode;
+        if (ph === "run") { const e = k; lat = homeLat + (slotLat - homeLat) * e; s2 = a.dist + home + (al - home) * e; mode = "run"; }
+        else if (ph === "push") { lat = slotLat; s2 = a.dist + al; mode = "push"; }
+        else if (ph === "lift" || ph === "swing") { lat = standLat; s2 = a.dist + al * 1.6; mode = "stand"; }
+        else { lat = standLat + (homeLat - standLat) * k; s2 = a.dist + al * 1.6 + (home - al * 1.6) * k; mode = "walk"; }
+        const [x, z] = wp(s2, lat), tgt = mode === "push" || mode === "stand" ? [m.position.x, m.position.z] : wp(s2 + .01, ph === "back" ? homeLat : slotLat);
+        o.position.set(x, y0, z); o.rotation.y = Math.atan2(tgt[0] - x, tgt[1] - z); o.visible = true;
+        const U = o.userData, sw = Math.sin(t * (mode === "run" ? 11 : mode === "walk" ? 6 : 4.5) + j * 1.7), amp = mode === "run" ? .85 : mode === "walk" ? .45 : mode === "push" ? .3 : 0;
+        U.legs[0].rotation.x = sw * amp; U.legs[1].rotation.x = -sw * amp; U.torso.rotation.x = mode === "push" ? .5 : mode === "run" ? .15 : 0;
+        U.arms[0].rotation.x = mode === "push" ? -1.35 : -sw * amp; U.arms[1].rotation.x = mode === "push" ? -1.35 : sw * amp; });
+      // crane behind the barrier: boom out over the car, cable down to it
+      const cr = C.crane, show = ph !== "run"; cr.visible = show;
+      if (show) { const [bx, bz] = wp(a.dist, sd * (WO + 3)); cr.position.set(bx, y0, bz); const U = cr.userData, cx = m.position.x - bx, cz = m.position.z - bz, L = Math.hypot(cx, cz) || 1;
+        U.boom.position.set(cx / 2, 9.8, cz / 2); U.boom.scale.set(1, 1, L); U.boom.rotation.y = Math.atan2(cx, cz);
+        const top = (W.lift || 0) + 1.15, cl = 9.6 - top; U.cable.position.set(cx, top + cl / 2, cz); U.cable.scale.set(1, Math.max(.1, cl), 1); U.hook.position.set(cx, top, cz); U.hook.rotation.y = Math.atan2(cx, cz);
+        U.cable.visible = U.hook.visible = ph !== "push" || k > .6; }
+    });
+    crews.forEach((C, d) => { if (!live.has(d)) { C.men.forEach(o => V.scene.remove(o)); V.scene.remove(C.crane); crews.delete(d); } });
+  }
+
   // (in Ultra graphics the road and everything built along it follows the track's height: RIB_E)
   let RIB_E = null;
   const elevG = g => { if (RIB_E) g.userData.elev = 1; return g; };
@@ -1574,9 +1629,10 @@
     if (!V.skipAI) G.ai.forEach((a, i) => {
       const m = V.rivals[i]; let dh = a.h - (a.hPrev == null ? a.h : a.hPrev); while (dh > Math.PI) dh -= 2 * Math.PI; while (dh < -Math.PI) dh += 2 * Math.PI; a.hPrev = a.h;
       a.wAng = (a.wAng || 0) + (U.clamp(dh / dtF * CAR.L / Math.max(a.v, 4), -.4, .4) - (a.wAng || 0)) * .3;
-      pose(m, a.x, a.y, a.h, a.v, V.P ? a.wAng : 0, a.slm, a.spin, a.ty.c, G.clock, G.wet); elevCar(m, a.dist, a.x, a.y, a.h, !!a.pit); m.visible = !a.hide && Math.hypot(a.x - c.x, a.y - c.y) < 700; if (m.visible && m.userData.lod) lodSet(m, camera); if (V.P) aiWing(V, G, a, m);
+      pose(m, a.x, a.y, a.h, a.v, V.P ? a.wAng : 0, a.slm, a.spin, a.ty.c, G.clock, G.wet); elevCar(m, a.dist, a.x, a.y, a.h, !!a.pit); if (a.wreck && a.wreck.lift) m.position.y += a.wreck.lift; m.visible = !a.hide && Math.hypot(a.x - c.x, a.y - c.y) < 700; if (m.visible && m.userData.lod) lodSet(m, camera); if (V.P) aiWing(V, G, a, m);
       if (V.P) { const ub = m.userData.body, acc = (a.v - (a.vPrev == null ? a.v : a.vPrev)) / dtF; a.vPrev = a.v; ub.rotation.z += (U.clamp(acc * .00085, -.04, .022) - ub.rotation.z) * .15; ub.rotation.x += (U.clamp(-a.v * a.wAng / CAR.L * a.v * .00055, -.03, .03) - ub.rotation.x) * .15; ub.position.y = -.014 * Math.min(1, (a.v / 85) ** 2); }
     });
+    if (!V.skipAI && (G.ai.some(a => a.wreck) || (V.wcrews && V.wcrews.size))) wreckRender(V, G); // v53: marshals + crane
     if (V.scCar) { const S = G.sc, on = !!(S && S.type === "SC" && !S.gone && G.clock >= S.t0); V.scCar.visible = on;
       if (on) { const p = at(trk, S.dist / trk.len), sx = p.x, sz = p.y, m = V.scCar; m.position.set(sx, hS(S.dist), sz); m.rotation.set(0, -p.ang, 0); const e = Yf && elevAt(trk, S.dist); if (e) m.rotation.z = Math.atan(e.g);
         m.userData.lamps.forEach((l, i) => l.material.emissiveIntensity = (Math.floor(G.clock * 4) + i) % 2 ? 6 : 0); m.userData.wheels.forEach(w => w.rotation.z = -(S.dist / .34)); } }
@@ -1607,10 +1663,10 @@
       camera.position.set(best.x, best.y + (Yf ? Yf(best.x, best.z) : 0), best.z);
       const tgt = new THREE.Vector3(c.x + Math.cos(c.h) * 2, .6 + cy, c.y + Math.sin(c.h) * 2); V.tvLook = V.tvLook ? V.tvLook.lerp(tgt, .35) : tgt; camera.lookAt(V.tvLook);
       const dist = camera.position.distanceTo(tgt); camera.fov = U.clamp(2 * Math.atan(9 / dist) * 180 / Math.PI, 6, 55);
-    } else if (cam === "back") { // looking behind: from the front of the car, back down the track
-      const hx = Math.cos(c.h), hz = Math.sin(c.h);
-      camera.position.set(c.x + hx * 6.5, 2.1 + hS(c.s + 6.5), c.y + hz * 6.5); camera.fov = 62 + fovAdd;
-      camera.lookAt(c.x - hx * 30, .8 + hS(c.s - 30), c.y - hz * 30);
+    } else if (cam === "back") { // v53: looking behind like the F1 games: from the engine cover, over the rear wing, back down the track
+      if (V.P) { car.updateMatrixWorld(true); camera.position.copy(car.localToWorld(TMPV.set(-1.35, 1.36, 0))); camera.up.set(0, 1, 0); camera.lookAt(car.localToWorld(new THREE.Vector3(-40, .2, 0))); }
+      else { const hx = Math.cos(c.h), hz = Math.sin(c.h); camera.position.set(c.x - hx * 1.4, 1.4 + hS(c.s - 1.4), c.y - hz * 1.4); camera.lookAt(c.x - hx * 40, .3 + hS(c.s - 40), c.y - hz * 40); }
+      camera.fov = 64 + fovAdd;
     } else if (V.P && (cam === "cockpit" || cam === "tcam")) {
       // mounted on the car itself, so the view pitches, rolls and shakes with it: the cockpit from the driver's eyes
       // (halo, mirrors, wheel and the front tyres in view, head pushed around by the g-forces), the T-cam on the airbox
@@ -2204,10 +2260,14 @@
     u.fw.forEach(F => { if (F.main.parent === F.grp) F.main.visible = !far; }); if (u.rw) u.rw.visible = !far;
     u.wheels.forEach(w => w.spin.children.forEach(x => { if (x.castShadow !== undefined && x.geometry && x.geometry.type !== "CircleGeometry") x.castShadow = !far; }));
   }
+  const Y_UP = new THREE.Vector3(0, 1, 0), TMPV = new THREE.Vector3();
   function poseReal(m, x, y, h, v, steer, slm, spin, tyreC, clock, wet) {
     m.position.set(x, 0, y); m.rotation.y = -h;
     const u = m.userData; u.flap.rotation.z = u.c26 ? (slm ? -.45 : 0) : slm ? -.05 : -.55; // the 2026 model's flap is drawn closed
     u.wheels.forEach(w => { w.spin.rotation.z = -(spin || 0); if (w.f) w.hub.rotation.y = -steer; }); // steer: the front wheels' angle (rad)
+    u.wheels.forEach(w => { if (!w.rod) return; const a = -steer, H = w.hub.position, lx = .2, lz = -w.out * (w.w + .1), ox = H.x + lx * Math.cos(a) + lz * Math.sin(a), oz = H.z - lx * Math.sin(a) + lz * Math.cos(a); // v53: track rod
+      const ix = H.x + .2, iz = w.out * .24 + (oz - (H.z + lz)), iy = .37, oy = H.y - .03, dx = ox - ix, dy = oy - iy, dz = oz - iz, L = Math.hypot(dx, dy, dz) || 1, r = w.rod;
+      r.position.set((ox + ix) / 2, (oy + iy) / 2, (oz + iz) / 2); r.scale.set(1, L, 1); r.quaternion.setFromUnitVectors(Y_UP, TMPV.set(dx / L, dy / L, dz / L)); });
     const tc = u.forceTy || tyreC; if (tc && u.ty !== tc) { u.ty = tc; u.stripeM.color.set(TY[tc].c); }
     u.rainM.emissiveIntensity = wet && Math.floor(clock * 4) % 2 === 0 ? 6 : 0;
   }
@@ -2514,6 +2574,7 @@
     if (G.replay) { if (e.code === "Space") { e.preventDefault(); if (!G.replay.play && G.replay.i >= G.rp.frames.length - 1) G.replay.i = 0; G.replay.play = !G.replay.play; replayUI(G); } if (e.code === "Escape") { e.preventDefault(); replayClose(G); } if (e.code === "KeyH") { const w = document.getElementById("ptw"); if (w) w.classList.toggle("noui"); } if (e.code === "ArrowLeft") G.replay.i = Math.max(0, G.replay.i - 40); if (e.code === "ArrowRight") G.replay.i = Math.min(G.rp.frames.length - 1, G.replay.i + 40); return; }
     if (e.code === "KeyQ" || e.code === "KeyV") { e.preventDefault(); askMenu(G); return; }
     if (!G.askOpen && G.reply && G.clock < G.reply.until && /^Digit[1-3]$/.test(e.code)) { e.preventDefault(); replyPick(G, +e.code.slice(5) - 1); return; }
+    if (G.askOpen && e.code === "Digit9") { e.preventDefault(); G.askPage = G.askPage ? 0 : 1; askMenu(G, "page"); return; }
     if (G.askOpen && /^Digit[1-8]$/.test(e.code)) { e.preventDefault(); answer(G, ASK[+e.code.slice(5) - 1][0]); return; }
     if (e.code === "KeyF" || e.code === "Backspace") { e.preventDefault(); if (G.phase === "run") flashback(G); return; }
     const map = { KeyR: "reset", KeyC: "cam", KeyE: "aero", ShiftLeft: "ot", ShiftRight: "ot", KeyO: "ot", KeyP: "box", KeyT: "tyre", Tab: "mfd", KeyL: "limiter", Escape: "pause" };
@@ -2948,7 +3009,7 @@
       if (G.phase === "run" && G.goT != null && G.react == null) { const k = keyNow(); if (k.up || (k.thr || 0) > .5) { G.react = G.clock - G.goT; const r = G.react; flash(G, r < .02 ? "Clean launch" : `Reaction ${r.toFixed(3)} s · ${r < .22 ? "Rocket launch" : r < .4 ? "Good launch" : "Slow getaway"}`, r < .4 ? "good" : "bad", 2.5); } }
       if (G.phase === "run") { telRecord(G); sectors(G, before); fbRecord(G); }
       if (G.p2) p2Step(G, h);
-      if (G.mode === "race" && G.phase === "run") { scStep(G, h); flagStep(G, h); broadcastRadio(G); }
+      if (G.mode === "race" && G.phase === "run") { scStep(G, h); flagStep(G, h); wreckStep(G, h); broadcastRadio(G); }
       if (G.mode === "race" && G.red) { redStep(G, h); if (!G) return; }
       if (G.tv && G.tv.on) tvTick(G, h);
       if (G.mode === "race") {
@@ -3541,19 +3602,47 @@
     return lv;
   }
   function aiCrashOut(G, a, other) {
-    a.dnf = "Accident"; a.v = 0; a.lane = (a.lane >= 0 ? 1 : -1) * (HW + 4.5); placeAI(G, a); a.h += (Math.random() - .5) * 1.4;
+    a.dnf = "Accident"; a.v = 0;
+    // v53: about 3 times in 10 the car is left stranded on the racing surface, usually right after the corner where it went
+    // wrong, so you may come round the corner and find it there. Otherwise it limps into the run-off. Either way the marshals run
+    // out, push it clear and a crane lifts it away (wreckStep); race control takes a few seconds to decide on SC/VSC.
+    const onTr = G.cfg.wrecks !== false && G.phase === "run" && Math.random() < .3, sd = (a.lane + (a.rlk || 0) * rlAt(G.tr, a.dist)) >= 0 ? 1 : -1;
+    a.rlk = 0; a.lane = onTr ? sd * Math.random() * (HW - 2) : sd * (HW + 3.2);
+    a.wreck = { on: onTr, sd, ph: "wait", tM: G.clock + (onTr ? 5 + Math.random() * 3 : 2.5 + Math.random() * 2), dh: onTr ? (Math.random() < .5 ? 1 : -1) * (.6 + Math.random() * 1.1) : (Math.random() - .5) * 1.4, lift: 0 };
+    placeWreck(G, a);
     const turn = turnAt(G, ((a.dist % G.tr.len) + G.tr.len) % G.tr.len);
     fia(G, "INCIDENT", [`${carTag(G, a)}${other ? ", " + carTag(G, other) : ""}`, `Turn ${turn} · Collision`], { cls: "inv", secs: 6 });
-    radio(G, `${a.ab} is out at turn ${turn}! Yellow flags.`, 4);
+    radio(G, onTr ? `${a.ab} has stopped ON the track at turn ${turn}! Double yellows.` : `${a.ab} is out at turn ${turn}! Yellow flags.`, 4);
     const F = G.flags || (G.flags = { y: [] }); (F.outs = F.outs || []).push(G.clock);
-    // two cars out within a few seconds: red flag; otherwise the Safety Car (or the VSC if it's already in the gravel)
+    // two cars out within a few seconds: red flag; otherwise maybe the Safety Car or the VSC
     if (F.outs.filter(t => G.clock - t < 8).length >= 2 && !G.red && G.cfg.redFlags !== false && G.laps - Math.floor(G.car.dist / G.tr.len) > 2) { redFlag(G, "Multiple cars out at turn " + turn); return; }
-    if (!G.sc && !G.red) {
-      const type = Math.random() < .65 ? "SC" : "VSC"; G.sc = { type, t0: G.clock + 1.8, end: G.clock + 1.8 + (type === "SC" ? 45 + G.laps * 2 : 22 + Math.random() * 10), delta: 0, warn: 0, pos0: null, giveT: null };
-      if (type === "SC") { const lead = standingsNow(G).find(x => !x.dnf && !x.pit && x.fin == null); G.sc.dist = (lead ? lead.dist : G.car.dist) + 220; G.sc.v = 0; }
-      G.inc = G.inc || { done: true }; G.inc.extra = (G.inc.extra || []).concat([a]);
-      setTimeout(() => G && G.sc && fia(G, type === "SC" ? "SAFETY CAR DEPLOYED" : "VIRTUAL SAFETY CAR DEPLOYED", [type === "SC" ? "No overtaking. Queue up behind the Safety Car." : "Slow down: keep your delta positive. No overtaking."], { cls: "pen", secs: 7 }), 1800);
+    if (!G.sc && !G.red && !G.scPend) {
+      // a car stranded on track nearly always brings out the Safety Car; one in the run-off is often cleared under local yellows
+      const r = Math.random(), type = onTr ? (r < .8 ? "SC" : "VSC") : (r < .35 ? null : r < .75 ? "VSC" : "SC");
+      if (type) G.scPend = { type, t: G.clock + (onTr ? 4 + Math.random() * 4 : 0), a };
     }
+  }
+  function scDeploy(G, type, a) {
+    G.sc = { type, t0: G.clock + 1.8, end: G.clock + 1.8 + (type === "SC" ? 45 + G.laps * 2 : 22 + Math.random() * 10), delta: 0, warn: 0, pos0: null, giveT: null };
+    if (a && a.wreck) G.sc.end = Math.max(G.sc.end, a.wreck.tM + 26); // stay out until the marshals have cleared it
+    if (type === "SC") { const lead = standingsNow(G).find(x => !x.dnf && !x.pit && x.fin == null); G.sc.dist = (lead ? lead.dist : G.car.dist) + 220; G.sc.v = 0; }
+    G.inc = G.inc || { done: true }; if (a) G.inc.extra = (G.inc.extra || []).concat([a]);
+    setTimeout(() => G && G.sc && fia(G, type === "SC" ? "SAFETY CAR DEPLOYED" : "VIRTUAL SAFETY CAR DEPLOYED", [type === "SC" ? "No overtaking. Queue up behind the Safety Car." : "Slow down: keep your delta positive. No overtaking."], { cls: "pen", secs: 7 }), 1800);
+  }
+  // v53: a crashed car's position (off the road too, so not clamped like placeAI), plus how much it's lifted by the crane
+  function placeWreck(G, a) { const p = atSmooth(G.tr, ((a.dist % G.tr.len) + G.tr.len) % G.tr.len / G.tr.len); a.x = p.x - Math.sin(p.ang) * a.lane; a.y = p.y + Math.cos(p.ang) * a.lane; a.h = p.ang + a.wreck.dh; }
+  const WRECK_T = { run: 3.5, push: 11, lift: 2.6, swing: 2.2, back: 3.5 };
+  function wreckStep(G, h) {
+    if (G.scPend && G.clock >= G.scPend.t) { const P = G.scPend; G.scPend = null; if (!G.sc && !G.red && G.phase === "run") scDeploy(G, P.type, P.a); }
+    G.ai.forEach(a => { const W = a.wreck; if (!W || W.ph === "done") return; const t = G.clock;
+      if (W.ph === "wait" && t >= W.tM) { W.ph = "run"; W.t = t; }
+      else if (W.ph === "run" && t - W.t >= WRECK_T.run) { W.ph = "push"; W.t = t; W.l0 = a.lane; W.h0 = W.dh; }
+      else if (W.ph === "push") { const k = Math.min(1, (t - W.t) / WRECK_T.push), e = k * k * (3 - 2 * k); a.lane = W.l0 + (W.sd * (HW + 5) - W.l0) * e; W.dh = W.h0 * (1 - e * .7); placeWreck(G, a); if (k >= 1) { W.ph = "lift"; W.t = t; } }
+      else if (W.ph === "lift") { W.lift = Math.min(1, (t - W.t) / WRECK_T.lift) * 3.6; if (t - W.t >= WRECK_T.lift) { W.ph = "swing"; W.t = t; W.l1 = a.lane; } }
+      else if (W.ph === "swing") { const k = Math.min(1, (t - W.t) / WRECK_T.swing); a.lane = W.l1 + W.sd * ((G.wallOff || 13) + 3 - (HW + 5)) * k; placeWreck(G, a); if (k >= 1) { a.hide = true; W.ph = "back"; W.t = t; } }
+      else if (W.ph === "back" && t - W.t >= WRECK_T.back) W.ph = "done";
+      if (a.hide && W.ph !== "back") W.ph = "done"; // removed some other way (red flag, Safety Car in)
+    });
   }
   function flagStep(G, h) {
     const F = G.flags || (G.flags = { y: [] }), c = G.car, len = G.tr.len;
@@ -3597,7 +3686,7 @@
   function redRestart(G) {
     const tr = G.tr, len = tr.len, now = standingsNow(G), order = G.red.order.map(k => now.find(x => (k === "me" ? x.mine : x.d === k) && !x.dnf)).filter(Boolean), lead = now.find(x => !x.dnf), base = Math.ceil((lead ? lead.dist : G.car.dist) / len + .001) * len;
     const gridS = i => -(i * 8 + 12);
-    G.ai.forEach(a => { if (a.dnf) a.hide = true; });
+    G.ai.forEach(a => { if (a.dnf) a.hide = true; }); G.scPend = null;
     order.forEach((x, i) => {
       const d = base + gridS(i), p = at(tr, (((d % len) + len) % len) / len), side = i % 2 ? -2.4 : 2.4;
       if (x.mine) { const c = G.car; c.pit = null; c.dist = d; c.s = ((d % len) + len) % len; c.x = p.x - Math.sin(p.ang) * side; c.y = p.y + Math.cos(p.ang) * side; c.h = p.ang; c.v = 0; c.vy = 0; c.r = 0; c.ax = 0; c.ay = 0; c.steer = 0; c.lane = side; c.idx = nearest(tr, c.x, c.y).i;
@@ -3872,26 +3961,52 @@
   function broadcastRadio(G) {
     if (G.mode !== "race" || G.cfg.teamRadio === false || G.phase !== "run") return;
     if (G.bcNext == null) G.bcNext = G.clock + 22 + Math.random() * 10;
-    if (G.clock < G.bcNext) return; G.bcNext = G.clock + 26 + Math.random() * 28;
+    if (G.clock < G.bcNext) return; G.bcNext = G.clock + 24 + Math.random() * 26;
     const live = G.ai.filter(a => !a.dnf && !a.pit && a.fin == null); if (!live.length) return;
-    const a = live[Math.floor(Math.random() * live.length)], pick = l => l[Math.floor(Math.random() * l.length)];
-    const ahead = G.all.filter(o => o !== a && !o.dnf && o.dist > a.dist).sort((x, y) => x.dist - y.dist)[0], close = ahead && (ahead.dist - a.dist) / Math.max(a.v, 30) < 1.2;
-    const tag = o => o === G.car ? "the car ahead" : o.ab;
-    let lines;
-    if (G.sc) lines = ["What happened? Is it a safety car?", "Copy, safety car. Keep the tyres warm.", "Is it a long one? Okay, copy."];
-    else if (a.ty.w > .62) lines = ["My tyres are gone.", "The rears are finished. No grip.", "How many laps on these? They're dropping off.", "Box this lap? Okay. Box, box."];
-    else if (a.stops && a.lastStopLap === Math.floor(a.dist / G.tr.len)) lines = ["Good stop, guys. Thank you.", "Okay, new tyres. Let's push."];
-    else if (close) lines = [`I'm faster than ${tag(ahead)}. I can't get close in the dirty air.`, `${tag(ahead)} is braking really early into the hairpin.`, `I'm losing a lot of time behind ${tag(ahead)}.`];
-    else lines = ["The balance is good. Really good.", "A bit of understeer in the slow corners.", "How far is the car behind?", "Is it going to rain? Copy, staying dry.", "What's the gap? Okay, pushing now.", "Brakes are getting hot, careful on entry."];
-    const txt = pick(lines); G.bc = { ab: a.ab, col: a.col, txt, until: G.clock + 7 }; speak(G, txt, "drv");
+    const pick = l => l[Math.floor(Math.random() * l.length)], len = G.tr.len;
+    // v53: what each driver is up to decides what they (or their engineer) say; a lot more lines, and no repeats for a while
+    const order = G.all.filter(o => !o.dnf).sort((x, y) => y.dist - x.dist), posOf = o => order.indexOf(o) + 1, said = G.bcSaid || (G.bcSaid = []);
+    const sit = a => { const i = order.indexOf(a), ahead = order[i - 1], behind = order[i + 1], gA = ahead ? (ahead.dist - a.dist) / Math.max(a.v, 30) : 99, gB = behind ? (a.dist - behind.dist) / Math.max(a.v, 30) : 99;
+      const lap = Math.floor(a.dist / len) + 1, p = posOf(a), last = a._bcPos, tag = o => o === G.car ? "the car ahead" : o.ab, tagB = o => o === G.car ? "the car behind" : o.ab, P = persOf(a);
+      const L = [], add = (w, who, lines) => L.push({ w: who === "eng" ? w * .45 : w, who, lines }); // engineers talk less than drivers on the broadcast
+      if (G.sc) add(9, "drv", G.sc.type === "VSC" ? ["VSC, copy. Watching the delta.", "Virtual safety car? Okay, keeping it positive.", "What happened? Is the car out?", "Do we box under the VSC? Copy, staying out."]
+        : ["What happened? Is it a safety car?", "Copy, safety car. Keep the tyres warm.", "Is it a long one? Okay, copy.", "Is this a chance to box? Your call.", "Tell me when he's coming in. I want a good restart.", "Who's crashed? Are they okay?"]);
+      if (G.sc) add(5, "eng", ["Safety car, safety car. Stay off the brakes, keep the temps up.", "Box, box, box. Free stop under the safety car.", "Stay out, stay out. We keep track position.", "Restart is coming. Get ready to go."]);
+      if (G.wet) add(4, "drv", ["It's getting really slippery out here.", "Aquaplaning on the straight! Careful.", "I can't see anything in the spray.", "These inters are working well."]);
+      if (a.ty.w > .62) add(7, "drv", ["My tyres are gone.", "The rears are finished. No grip.", "How many laps on these? They're dropping off.", "Box this lap? Okay. Box, box.", "I'm sliding everywhere, the fronts are graining.", "These tyres are dead. I need a stop."]);
+      if (a.ty.w > .55) add(4, "eng", ["Box this lap, box this lap.", "Tyres look critical from here. Bring it in next time by.", "Can you do two more laps? We need two more laps."]);
+      if (a.stops && a.lastStopLap === lap - 1) add(8, "drv", ["Good stop, guys. Thank you.", "Okay, new tyres. Let's push.", "Great stop! Where do I come out?", "Was that slow? Felt slow."]);
+      if (gA < 1.1) add(7, "drv", [`I'm faster than ${tag(ahead)}. I can't get close in the dirty air.`, `${tag(ahead)} is braking really early into the hairpin.`, `I'm losing a lot of time behind ${tag(ahead)}.`, `${tag(ahead)} is moving under braking! That's dangerous.`, `Give me the overtake. I'm going for it.`, `I've got the pace, I just need a gap.`]);
+      if (gA < 1.1) add(3, "eng", [`${tag(ahead)} is struggling on old tyres. Keep the pressure on.`, "You have the overtake available. Use it on the straight.", "Gap to the car ahead, 0.6. You can do this."]);
+      if (gB < 1.0) add(6, "drv", [`${tagB(behind)} is all over me.`, "Tell me the gap behind. Every lap.", `What's ${tagB(behind)} doing in sector 1?`, "Am I defending? Okay, copy. Defending."]);
+      if (gB < 1.0) add(3, "eng", ["Car behind within a second. Defend into turn 1.", `${tagB(behind)} has better tyres. Watch the mirrors.`, "Keep it tidy. He's quicker on the straights."]);
+      if (last && p < last) add(9, "drv", ["Yes! Got him!", "What a move! Did you see that?", "Nice, that's another one.", "P" + p + "! Let's keep going."]);
+      if (last && p > last) add(9, "drv", ["He just dived up the inside!", "Someone tell him to leave a car's width.", "I lost the place, sorry guys.", "He pushed me off! That's a penalty, surely."]);
+      if (a.mistake && G.clock - a.mistake < 25) add(8, "drv", ["Sorry, locked up into the corner.", "Went wide, lost a bit of time.", "Big moment there! The car snapped on me.", "Tyres are all flat-spotted now."]);
+      if (G.laps - lap <= 1) add(6, "drv", ["Is this the last lap?", "Bring it home, bring it home.", "Come on, one more lap!"]);
+      if (G.laps - lap <= 1) add(3, "eng", ["Last lap, last lap. Bring it home.", "Final lap. No risks now."]);
+      if (p === 1) add(4, "drv", ["What's the gap to P2?", "Keep me updated on the gap.", "The car feels amazing in clean air."]);
+      if (p === 1) add(2, "eng", ["You're leading. Keep it clean, manage the tyres.", "Gap is stable. Just bring it home."]);
+      if (P === PERS.agg) add(2, "drv", ["Leave it to me, I'll get him.", "I'm not lifting for anyone."]);
+      if (P === PERS.def) add(2, "drv", ["I'll hold him, no problem.", "He's not getting past."]);
+      add(2, "drv", ["The balance is good. Really good.", "A bit of understeer in the slow corners.", "How far is the car behind?", "Is it going to rain? Copy, staying dry.", "What's the gap? Okay, pushing now.", "Brakes are getting hot, careful on entry.", "I've got a vibration on the front left.", "The steering feels a bit heavy.", "Can I have more brake bias? Okay, going plus one.", "Oversteer on exit of the last corner.", "Water? My drinks bottle isn't working.", "Mirrors are shaking, I can't see behind."]);
+      add(1, "eng", ["Target lap time is good. Keep this pace.", "Plan B. We're going to Plan B.", "Fuel is fine. Battery is fine. Just drive.", "Strat mode 3, strat mode 3.", "Lift and coast into turn one, please.", "Track limits at turn 4, be careful."]);
+      return L; };
+    const a = pick(live), L = sit(a); live.forEach(o => { o._bcPos = posOf(o); });
+    let tot = 0; L.forEach(x => tot += x.w); let r = Math.random() * tot, grp = L[0]; for (const x of L) { r -= x.w; if (r <= 0) { grp = x; break; } }
+    const fresh = grp.lines.filter(t => !said.includes(t)), txt = pick(fresh.length ? fresh : grp.lines); said.push(txt); if (said.length > 25) said.shift();
+    const eng = grp.who === "eng"; G.bc = { ab: eng ? a.ab + " · engineer" : a.ab, col: a.col, txt, until: G.clock + 7 }; speak(G, txt, eng ? "eng" : "drv");
   }
 
   // ---------- ask your engineer (Q): a radio menu like the F1 games' ----------
-  const ASK = [["tyres", "How are my tyres?"], ["gaps", "What are the gaps?"], ["pos", "Where am I?"], ["pit", "Should I pit?"], ["car", "How's the car?"], ["energy", "Fuel and battery?"], ["weather", "What's the weather doing?"], ["pace", "How's my pace?"]];
+  const ASK1 = [["tyres", "How are my tyres?"], ["gaps", "What are the gaps?"], ["pos", "Where am I?"], ["pit", "Should I pit?"], ["car", "How's the car?"], ["energy", "Fuel and battery?"], ["weather", "What's the weather doing?"], ["pace", "How's my pace?"]];
+  // v53: a second page of things to say (9 flips pages)
+  const ASK2 = [["behind", "Who's behind me?"], ["plan", "What's the plan?"], ["push", "Should I push?"], ["limits", "Track limits?"], ["block", "He's blocking me!"], ["feel", "The car feels great."], ["under", "I've got understeer."], ["thanks", "Great job, team!"]];
+  let ASK = ASK1;
   function askMenu(G, show) {
     let el = document.getElementById("ptAsk"); if (!el) { el = document.createElement("div"); el.id = "ptAsk"; el.className = "f1-ask"; document.getElementById("ptw").appendChild(el); }
-    G.askOpen = show == null ? !G.askOpen : show;
-    el.innerHTML = `<div class="ask-h">📻 RADIO <span>press a number · Q to close</span></div>` + ASK.map(([k, q], i) => `<button data-a="trk:ask" data-k="${k}"><b>${i + 1}</b>${q}</button>`).join("");
+    G.askOpen = show == null ? !G.askOpen : show; if (show !== "page" && !G.askOpen) G.askPage = 0; if (show === "page") G.askOpen = true; ASK = G.askPage ? ASK2 : ASK1;
+    el.innerHTML = `<div class="ask-h">📻 RADIO ${G.askPage ? "2/2" : "1/2"} <span>press a number · Q to close</span></div>` + ASK.map(([k, q], i) => `<button data-a="trk:ask" data-k="${k}"><b>${i + 1}</b>${q}</button>`).join("") + `<button data-a="trk:askpage"><b>9</b>${G.askPage ? "◀ Back" : "More ▶"}</button>`;
     el.style.display = G.askOpen ? "flex" : "none";
   }
   function answer(G, k) {
@@ -3909,9 +4024,19 @@
     if (k === "energy") r = `Battery ${Math.round(G.bat * 100)} percent.${race ? ` Fuel is ${G.fuel * G.laps >= left ? "fine to the end" : "tight, lift and coast"}.` : ""}${G.noHyb ? "" : G.otLap === Math.floor(c.dist / G.tr.len) ? " Overtake is available." : ""}`;
     if (k === "weather") r = G.wet ? "It's wet and it'll stay wet. Inters are the right tyre." : G.tod === "night" ? "Dry, and track temperature is dropping a bit. No rain expected." : "Dry, and it's staying dry. No rain on the radar.";
     if (k === "pace") { const last = G.lapsDone[G.lapsDone.length - 1]; const lead = race ? order.find(x => !x.mine) : null; r = last ? `Last lap ${fmt(last)}${G.best ? `, your best is ${fmt(G.best)}` : ""}.` : "No lap time yet."; if (race && lead && lead.prof) r += ` The leaders are doing about ${fmt(lead.prof.T / lead.k)}.`; if (G.sec && G.sec.col && G.sec.col.includes("p")) r += " You set a purple sector, great job."; }
-    G.askOpen = false; askMenu(G, false); radio(G, r, 6);
+    const pk = l => l[Math.floor(Math.random() * l.length)];
+    if (k === "behind") r = !race ? "Nobody, it's just you out here." : behind ? `${behind.ab}, ${gapTo(behind).toFixed(1)} behind${behind.ty ? `, on ${TY[behind.ty.c] ? TY[behind.ty.c].n.toLowerCase() : "the same"} tyres${behind.ty.w < w - .15 ? " that are a lot fresher than yours" : behind.ty.w > w + .15 ? " that are older than yours" : ""}` : ""}.${gapTo(behind) < 1 ? " He's in range. Defend." : ""}` : "Nobody behind you. You're last, but keep pushing.";
+    if (k === "plan") r = !race ? "Just get some clean laps in." : left < 1 ? "Plan is to bring it home. Last lap." : lapsIn >= left ? `No more stops. Manage the tyres to the end, ${left} lap${left === 1 ? "" : "s"} to go.` : `One more stop, in about ${Math.max(1, lapsIn)} lap${lapsIn === 1 ? "" : "s"}. We'll go to the ${G.wet ? "inters" : w > .5 && left > 8 ? "hards" : "mediums"}.`;
+    if (k === "push") r = !race ? "Yes, push. It's practice, find the limit." : G.sc ? "Negative, safety car. Keep the tyres warm and wait for the restart." : behind && gapTo(behind) < 1.2 ? "Yes, push now. The car behind is close, we need to break the tow." : ahead && gapTo(ahead) < 2.5 ? `Push. ${ahead.ab} is ${gapTo(ahead).toFixed(1)} ahead, you can catch him.` : w > .6 ? "Don't push too hard, the tyres won't take it." : "Gaps are stable. Manage the pace, look after the tyres.";
+    if (k === "limits") r = (G.tl || 0) === 0 ? "No track limit warnings. Keep it that way." : G.tl >= 3 ? "That's three warnings, black-and-white flag. One more and it's a penalty." : `You have ${G.tl} warning${G.tl === 1 ? "" : "s"}. Careful with the exits.`;
+    if (k === "block") { r = pk(["Copy, we'll tell race control.", "Understood. Race control are looking at it.", "Copy. Keep your head, you'll get him."]); if (race && Math.random() < .35) setTimeout(() => G && fia(G, "NOTED", [ahead ? carTag(G, ahead) : "Car ahead", "Moving under braking · No further action"], { secs: 5 }), 3500); }
+    if (k === "feel") r = pk(["Great to hear. Keep it up.", "Love it. The pace looks strong from here.", "Copy. Lap times say the same."]);
+    if (k === "under") r = pk(["Copy. Try one click of front wing at the stop.", "Understood. Go a bit earlier on the throttle and let the rear rotate it.", "Copy. Brake bias back one might help on entry."]);
+    if (k === "thanks") r = pk(["Thanks mate, you're doing the hard work.", "Cheers! Great driving.", "Appreciate it. Now let's bring it home.", "The whole garage is cheering for you."]);
+    G.askOpen = false; G.askPage = 0; askMenu(G, false); radio(G, r, 6);
   }
   GP.on("trk:ask", el => { if (G) answer(G, el.dataset.k); });
+  GP.on("trk:askpage", () => { if (G) { G.askPage = G.askPage ? 0 : 1; askMenu(G, "page"); } });
   // ======================= replays and photo mode =======================
   // Every car is recorded 20 times a second (position, heading, speed, steering, distance). A replay plays that back
   // through the normal 3D scene with TV, chase, onboard and helicopter cameras; photo mode freezes it for a free camera.
@@ -4040,5 +4165,5 @@
   GP.Track_sayTest = name => { if (NV && NB()) { const v = NV.find(x => x.name === name) || NV[0]; NB().postMessage({ type: "say", text: spoken("Radio check. Gap to Verstappen is 1.4s, push now. Box, box, box.", "eng"), voice: v.id, rate: 1.04, pitch: 1, vol: 1, radio: 1, tag: "test" }); return; } try { speechSynthesis.cancel(); const v = voices().find(x => x.name === name) || voices()[0]; const u = new SpeechSynthesisUtterance(spoken("Radio check. Gap to the car ahead is 1.4s, push now. Box, box, box.", "eng")); if (v) { u.voice = v; u.lang = v.lang; } speechSynthesis.speak(u); } catch (e) {} };
   // a screenshot of the race as it is now (for bug reports); "" when there is no race on screen
   const grab = () => new Promise(res => { if (!G || !G.V) return res(""); G.grabCb = res; setTimeout(() => { if (G && G.grabCb === res) { G.grabCb = null; res(""); } }, 900); });
-  GP.Track = { adaptN, grab, get, at, drawMap, drive, bestLap, carModel, zonesOf, cfgDefaults: CFG_DEF, _test: { yellowPass, lineTick, aiPitWhy, aiSkill, aiMistakeP, persOf, PERS, rc: { aiCrashOut, redFlag, addYellow, yellowAt }, pitK: () => ({ PIT, PIT_L, PIT_EXIT_LAT, BOX_LAT, GAR_FRONT, HW, pitS, pitLat, BOX0, BOX_GAP }), pitSet, pitFit, atSmooth, step, newCar, nearest, latMax, fia, incident, telView, state: () => G, tick: (dt) => { if (G) { tick(G, dt); if (G) rpRecord(G); } } } };
+  GP.Track = { adaptN, grab, get, at, drawMap, drive, bestLap, carModel, zonesOf, cfgDefaults: CFG_DEF, _test: { yellowPass, wreckStep, lineTick, aiPitWhy, aiSkill, aiMistakeP, persOf, PERS, rc: { aiCrashOut, redFlag, addYellow, yellowAt }, pitK: () => ({ PIT, PIT_L, PIT_EXIT_LAT, BOX_LAT, GAR_FRONT, HW, pitS, pitLat, BOX0, BOX_GAP }), pitSet, pitFit, atSmooth, step, newCar, nearest, latMax, fia, incident, telView, state: () => G, tick: (dt) => { if (G) { tick(G, dt); if (G) rpRecord(G); } } } };
 })();

@@ -2,8 +2,17 @@
 // the version you last played (kept in your settings, so it works in the Mac app and on the website).
 // To add a version: put it at the top of the list and bump GP.VERSION (and VERSION in bugs.js).
 (() => {
-  GP.VERSION = "52";
+  GP.VERSION = "53";
   const CHANGES = [
+    { v: "53", items: [
+      "Crashes are a real hazard now. Sometimes a crashed car is left stranded ON the track, often just after a corner. You'll get double yellows but won't see it until you're there. Hit it and it hurts.",
+      "Marshals run out in orange overalls, push the crashed car off the track, and a crane lifts it over the barrier. AI drivers steer round wrecks.",
+      "Race control now takes a few seconds to decide on a Safety Car or VSC, and a car that limps into the run-off is sometimes cleared under local yellows only.",
+      "Look back (B) is now from the engine cover over your rear wing, like the F1 games, instead of showing your whole car.",
+      "The front corners steer properly: the brake ducts turn with the wheels and you can see the track rods move as you steer.",
+      "Much more team radio: rival drivers and their engineers talk about battles, overtakes, mistakes, tyres, pit stops, the Safety Car and the last lap.",
+      "Your radio (Q) has a second page (press 9): who's behind me, what's the plan, should I push, track limits, he's blocking me, car feedback and thanking the team.",
+    ] },
     { v: "52", items: [
       "Fixed: under the Safety Car or VSC, if another car passed you and you took your place back, you were wrongly told to give it back. Now a car that passes you under yellow owes you that place. You only have to hand back places you gained from cars that never passed you, and passing a car in the pits never counts.",
       "Fixed: driver name tags got stuck on screen after you passed cars, so old labels piled up (often three at once). Tags now disappear properly.",

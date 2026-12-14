@@ -594,7 +594,7 @@
     const fb = C.flap.boundingBox, flap = new THREE.Group(); flap.position.set(fb.max.x, (fb.min.y + fb.max.y) / 2, 0); rw.add(flap);
     const fm = new THREE.Mesh(C.flap, paintM); fm.castShadow = true; fm.position.set(-flap.position.x, -flap.position.y, 0); flap.add(fm);
     const stripeM = new THREE.MeshStandardMaterial({ color: 0xfacc15, roughness: .6 });
-    const wheels = [[1.78, .79, 1, T.tyreF], [1.78, -.79, 1, T.tyreF], [-1.72, .79, 0, T.tyreR], [-1.72, -.79, 0, T.tyreR]].map(([x, z, f, tg]) => {
+    let susM = null; const wheels = [[1.78, .79, 1, T.tyreF], [1.78, -.79, 1, T.tyreF], [-1.72, .79, 0, T.tyreR], [-1.72, -.79, 0, T.tyreR]].map(([x, z, f, tg]) => {
       const hub = new THREE.Group(); hub.position.set(x, .36, z); g.add(hub);
       const spin = new THREE.Group(); hub.add(spin);
       const ty = new THREE.Mesh(tg, T.mats.tyre); ty.castShadow = true; ty.receiveShadow = true; spin.add(ty);
@@ -602,7 +602,14 @@
       const rim = new THREE.Mesh(T.rim, T.mats.rim); rim.position.z = out * (w - .03); spin.add(rim);
       const cov = new THREE.Mesh(new THREE.CircleGeometry(.232, 32), T.mats.cover); cov.position.z = out * (w - .015); cov.rotation.y = out > 0 ? 0 : Math.PI; spin.add(cov);
       [1, -1].forEach(sd => { const st = new THREE.Mesh(T.stripe, stripeM); st.position.z = sd * (w + .002); hub.add(st); });
-      return { hub, spin, f };
+      // v53: the front uprights steer with the wheel (brake duct + steering arm on the hub, not the spinning part), and a track rod
+      // from the chassis follows them (poseReal moves it), so turning in moves the whole corner, not just the tyre
+      let rod = null; if (f) { const dk = susM || (susM = new THREE.MeshStandardMaterial({ color: 0x1b1d22, roughness: .45, metalness: .3 }));
+        const duct = new THREE.Mesh(new THREE.CylinderGeometry(.19, .17, .11, 20), dk); duct.rotation.x = Math.PI / 2; duct.position.z = -out * (w + .05); hub.add(duct);
+        const up = new THREE.Mesh(new THREE.BoxGeometry(.07, .3, .06), dk); up.position.z = -out * (w + .1); hub.add(up);
+        const arm = new THREE.Mesh(new THREE.BoxGeometry(.2, .045, .045), dk); arm.position.set(.11, -.03, -out * (w + .1)); hub.add(arm);
+        rod = new THREE.Mesh(new THREE.CylinderGeometry(.016, .016, 1, 8), dk); rod.castShadow = true; g.add(rod); }
+      return { hub, spin, f, rod, out, w };
     });
     const blob = new THREE.Mesh(new THREE.PlaneGeometry(6.2, 2.4), new THREE.MeshBasicMaterial({ map: R.blobTex(), transparent: true, depthWrite: false, opacity: .55 })); blob.rotation.x = -Math.PI / 2; blob.position.y = .02; g.add(blob);
     // far away: one simplified mesh instead of the full model (a big saving with 21 rivals on screen), no shadow
