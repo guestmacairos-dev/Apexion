@@ -2,8 +2,12 @@
 // the version you last played (kept in your settings, so it works in the Mac app and on the website).
 // To add a version: put it at the top of the list and bump GP.VERSION (and VERSION in bugs.js).
 (() => {
-  GP.VERSION = "51";
+  GP.VERSION = "52";
   const CHANGES = [
+    { v: "52", items: [
+      "Fixed: under the Safety Car or VSC, if another car passed you and you took your place back, you were wrongly told to give it back. Now a car that passes you under yellow owes you that place. You only have to hand back places you gained from cars that never passed you, and passing a car in the pits never counts.",
+      "Fixed: driver name tags got stuck on screen after you passed cars, so old labels piled up (often three at once). Tags now disappear properly.",
+    ] },
     { v: "51", items: [
       "F1 lighting rebuilt: the sun now really shines from the sky (it was stuck near the horizon), so the track, grass and cars are properly lit with real shadows.",
       "New blue sky with a sun glow, and the cars and track reflect it. Dusk and wet races get their own skies.",

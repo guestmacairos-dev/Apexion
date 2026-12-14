@@ -1012,6 +1012,7 @@ html.reduce-motion .pt-load i{animation:none;border-top-color:rgba(255,255,255,.
 .pt-tag{position:absolute;left:0;top:0;z-index:6;pointer-events:none;display:flex;align-items:center;gap:6px;padding:2px 8px 2px 6px;border-radius:3px;background:rgba(10,12,18,.78);color:#fff;font:700 12px/1.4 var(--f,system-ui);letter-spacing:.04em;white-space:nowrap;will-change:transform}
 .pt-tag b{font-variant-numeric:tabular-nums;opacity:.85}.pt-tag i{width:3px;height:13px;border-radius:1px}
 .pt-wrap.tvmode .pt-tag,.pt-wrap.pitcam .pt-tag{display:none}
+.pt-tag[hidden]{display:none!important} /* v52 fix: display:flex above beat the hidden attribute, so tags of cars you had passed stayed frozen on screen */
 
 /* v50 walk-out camera flashes */
 .pm-flash{position:absolute;inset:0;pointer-events:none;z-index:5;overflow:hidden}

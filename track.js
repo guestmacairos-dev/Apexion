@@ -3156,6 +3156,21 @@
     for (let j = 0; j < 50; j++) { const i = (c.idx + j) % tr.n; let d = tr.cum[i] - tr.cum[c.idx]; if (d < 0) d += tr.len; lim = Math.min(lim, Math.sqrt((G.prof.v[i] * .97) ** 2 + 2 * G.m.brake * .8 * d)); }
     return c.v > lim + (G.assistLow ? 6 : 0) ? { ...k, up: false, down: true, thr: 0, brk: 1 } : k;
   }
+  function yellowPass(G, S, c) { // v52: see the note at the call site
+    if (G.phase === "run") {
+      const L = standingsNow(G).filter(x => !x.dnf), mi = L.findIndex(x => x.mine), ahead = new Map(L.slice(0, mi).map(x => [x.d, x])), byD = new Map(L.map(x => [x.d, x]));
+      if (!S.ahead) { S.owed = new Set(); S.give = new Set(); }
+      else if (!c.pit) {
+        for (const [d, x] of ahead) if (!S.ahead.has(d) && !x.pit) { if (S.give.has(d)) S.give.delete(d); else { S.owed.add(d); if (!S.toldOwed) { S.toldOwed = true; radio(G, (x.ab || "A car") + " passed you under yellow. You can take that place back.", 4); } } }
+        for (const d of S.ahead.keys()) { const x = byD.get(d); if (!ahead.has(d) && x && !x.pit) { if (S.owed.has(d)) S.owed.delete(d); else S.give.add(d); } }
+      }
+      for (const d of [...S.give]) { const x = byD.get(d); if (!x || x.pit) S.give.delete(d); } // retired or pitted: nothing to hand back
+      S.ahead = ahead;
+      if (S.give.size && S.giveT == null) { S.giveT = G.clock + 8; radio(G, "You overtook under yellow. Give the place back.", 4); }
+      if (!S.give.size && S.giveT != null) { S.giveT = null; flash(G, "Place given back", "good", 2); }
+      if (S.giveT != null && G.clock > S.giveT) { addPen(G, 5, "Overtaking under the safety car"); S.give.clear(); S.giveT = null; }
+    }
+  }
   function standingsNow(G) {
     const me = { d: "me", ab: "YOU", col: G.col, dist: G.car.dist, mine: true, fin: G.myFin, stops: G.stops, ty: G.tyre, pit: G.car.pit };
     const list = G.ai.concat([me]); if (G.p2) { const P = G.p2, c2 = P.G2.car; list.push({ d: "p2", ab: P.g.ab || "P2", name: P.g.name, col: P.g.col, dist: c2.dist, mine2: true, fin: P.fin, stops: P.G2.stops || 0, ty: P.G2.tyre, pit: c2.pit }); }
@@ -3504,15 +3519,11 @@
       if (!S.ending && G.clock > S.end) { S.ending = true; S.greenAt = G.clock + 5; fia(G, "VSC ENDING", ["Green flag in a few seconds."], { cls: "nfa", secs: 5 }); }
       if (S.ending && G.clock > S.greenAt) { fia(G, "TRACK CLEAR", ["Green flag. Racing resumes."], { cls: "nfa", secs: 4 }); flash(G, "GREEN FLAG", "go", 1.5); clearSC(G); return; }
     }
-    // no overtaking under yellow: a place gained has to be given back
-    if (G.phase === "run" && !c.pit) {
-      const pos = standingsNow(G).filter(x => !x.dnf).findIndex(x => x.mine);
-      if (S.pos0 == null) S.pos0 = pos;
-      if (pos < S.pos0 && S.giveT == null) { S.giveT = G.clock + 8; radio(G, "You overtook under yellow. Give the place back.", 4); }
-      if (S.giveT != null && pos >= S.pos0) S.giveT = null;
-      if (S.giveT != null && G.clock > S.giveT) { addPen(G, 5, "Overtaking under the safety car"); S.pos0 = pos; S.giveT = null; }
-      if (pos > S.pos0) S.pos0 = pos;
-    }
+    // no overtaking under yellow: a place gained has to be given back.
+    // v52 fix: this used to compare against your position when the SC came out, and LOWERED it whenever an AI passed you, so
+    // retaking your own place was flagged. Now each pass is tracked: a car that passes you under yellow owes you that place
+    // (retaking it is fine), only passing a car that never passed you must be handed back, and pit stops never count.
+    yellowPass(G, S, c);
   }
   // ---------- flags: local yellows, double yellows, blue flags, red flag ----------
   // Marshal sectors: a yellow covers the stretch from 200 m before the problem to just past it. A car stopped on track
@@ -4029,5 +4040,5 @@
   GP.Track_sayTest = name => { if (NV && NB()) { const v = NV.find(x => x.name === name) || NV[0]; NB().postMessage({ type: "say", text: spoken("Radio check. Gap to Verstappen is 1.4s, push now. Box, box, box.", "eng"), voice: v.id, rate: 1.04, pitch: 1, vol: 1, radio: 1, tag: "test" }); return; } try { speechSynthesis.cancel(); const v = voices().find(x => x.name === name) || voices()[0]; const u = new SpeechSynthesisUtterance(spoken("Radio check. Gap to the car ahead is 1.4s, push now. Box, box, box.", "eng")); if (v) { u.voice = v; u.lang = v.lang; } speechSynthesis.speak(u); } catch (e) {} };
   // a screenshot of the race as it is now (for bug reports); "" when there is no race on screen
   const grab = () => new Promise(res => { if (!G || !G.V) return res(""); G.grabCb = res; setTimeout(() => { if (G && G.grabCb === res) { G.grabCb = null; res(""); } }, 900); });
-  GP.Track = { adaptN, grab, get, at, drawMap, drive, bestLap, carModel, zonesOf, cfgDefaults: CFG_DEF, _test: { lineTick, aiPitWhy, aiSkill, aiMistakeP, persOf, PERS, rc: { aiCrashOut, redFlag, addYellow, yellowAt }, pitK: () => ({ PIT, PIT_L, PIT_EXIT_LAT, BOX_LAT, GAR_FRONT, HW, pitS, pitLat, BOX0, BOX_GAP }), pitSet, pitFit, atSmooth, step, newCar, nearest, latMax, fia, incident, telView, state: () => G, tick: (dt) => { if (G) { tick(G, dt); if (G) rpRecord(G); } } } };
+  GP.Track = { adaptN, grab, get, at, drawMap, drive, bestLap, carModel, zonesOf, cfgDefaults: CFG_DEF, _test: { yellowPass, lineTick, aiPitWhy, aiSkill, aiMistakeP, persOf, PERS, rc: { aiCrashOut, redFlag, addYellow, yellowAt }, pitK: () => ({ PIT, PIT_L, PIT_EXIT_LAT, BOX_LAT, GAR_FRONT, HW, pitS, pitLat, BOX0, BOX_GAP }), pitSet, pitFit, atSmooth, step, newCar, nearest, latMax, fia, incident, telView, state: () => G, tick: (dt) => { if (G) { tick(G, dt); if (G) rpRecord(G); } } } };
 })();
