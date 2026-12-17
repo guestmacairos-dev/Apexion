@@ -1022,3 +1022,7 @@ html.reduce-motion .pt-load i{animation:none;border-top-color:rgba(255,255,255,.
 /* v51: onboard view, the steering-wheel display replaces the centre dials (mode chips stay) */
 .f1-main{transition:opacity .45s ease,transform .5s cubic-bezier(.5,0,.75,0)}
 .pt-wrap.onboard .f1-main{opacity:0;pointer-events:none;transform:translateY(16vh) scale(.45)} /* v51: the dials shrink down into the steering wheel */
+
+/* v57 multi-class tower: which class the tower is showing (WEC TV colours: Hypercar red, LMGT3 orange) */
+.tw-cls{display:block;text-decoration:none;font:800 10px/1 var(--f, system-ui);letter-spacing:.08em;padding:4px 8px;margin:2px 0;border-radius:3px;color:#fff;background:#475569}
+.tw-cls.c-hy{background:#c8102e}.tw-cls.c-gt{background:#ea7a0c}

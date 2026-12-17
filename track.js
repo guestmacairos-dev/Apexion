@@ -91,13 +91,23 @@
     if (y >= 1967) return { l0: 14.5, l1: y >= 1977 ? 13 : 7, br: 21, bk: .0018, acc: .82, v: .88 };
     return { l0: 11.5, l1: 1, br: 12, bk: .0005, acc: .6, v: .8 };
   }
-  function carModel(car, year) {
-    const p = car.power || 85, ad = ((car.aero || 85) + (car.chassis || 85)) / 2, E = eraOf(year);
+  function carModel(car, year, cls) {
+    const p = car.power || 85, ad = ((car.aero || 85) + (car.chassis || 85)) / 2, E = Object.assign({}, eraOf(year));
+    // v55: other classes of car (F2, F3, ...) scale the modern F1 numbers: top speed, acceleration, braking, slow and fast grip
+    const K = cls && GP.Series && GP.Series.cls(cls); if (K) { E.v *= K.v; E.acc *= K.acc; E.br *= K.br; E.l0 *= K.l0; E.l1 *= K.l1; }
     // v48: aero and chassis no longer blur into one number. Chassis = mechanical grip (slow corners), aero = downforce
     // (grows with speed: fast corners). Equal stats give exactly the old grip, so balance between equal cars is unchanged.
     const gA = .9 + ((car.aero || 85) - 60) * .006, gC = .9 + ((car.chassis || 85) - 60) * .006, g = .9 + (ad - 60) * .006;
     return { vmax: (82 + (p - 60) * .24) * E.v, acc: (9 + (p - 60) * .08) * E.acc, brake: E.br, bk: E.bk, l0: E.l0, l1: E.l1, grip: g, kL: gC / g, kH: gA / g, year };
   }
+  // v57 multi-class: a car of another class (GT3 traffic in a Hypercar race) is paced against the same car in YOUR class, then runs its own
+  // class's physics, so it is as good a driver as its rating says but as slow (or fast) as its car really is
+  function xcK(g, pr, target, opts, tr, zones, cache) {
+    if (!g.cls || g.cls === opts.cls) return pr.T / target;
+    const key = JSON.stringify(g.car || {}) + "|" + (opts.cls || ""), same = cache[key] || (cache[key] = bestLap(tr, carModel(g.car || {}, opts.year, opts.cls), zones));
+    return same.T / target;
+  }
+
   const latMax = (m, v) => { const f = Math.min(1, v / m.vmax); return ((m.l0 || 20) + (m.l1 == null ? 19 : m.l1) * f) * m.grip * ((m.kL || 1) * (1 - f) + (m.kH || 1) * f); }; // v48: slow corners lean on chassis (mechanical grip), fast ones on aero
   const SLM_V = 1.05; // Straight Line Mode: flat wings on the straights, about 5% more top speed
   // the straight-line zones: long runs where no corner limits the car, starting after the exit and closing before the braking
@@ -643,7 +653,9 @@
   const fmt = t => { if (t == null || !isFinite(t)) return "–"; const m = Math.floor(t / 60), s = t - m * 60; return (m ? m + ":" : "") + (s < 10 && m ? "0" : "") + s.toFixed(3); };
   // the new HUD's timing tower: our own wordmark (not F1's), the session, the lap
   const towerHead = (G, sub2) => `<div class="tw-h"><span class="tw-logo"><i></i>CORSARO</span><b>${G.mode === "race" ? "RACE" : G.qs || G.mode === "quali" ? "QUALIFYING" : "PRACTICE"}</b></div><div class="tw-lap">${sub2}</div>`;
-  const surname = (G, x) => { const n = String((x.mine ? G.opts.driverName : x.name) || x.ab || "").trim(), w = n.split(/\s+/); return (w.length > 1 ? w.slice(1).join(" ") : n).toUpperCase().slice(0, 14); };
+  const surname = (G, x) => { const n = String((x.mine ? G.opts.driverName : x.name) || x.ab || "").trim(), w = n.split(/\s+/);
+    if (n.includes(" / ")) return ((x.ab && x.ab[0] === "#" ? x.ab + " " : "") + n.split(" / ")[0]).toUpperCase().slice(0, 14); // v57 WEC crews: car number and the first driver, like the WEC TV tower
+    return (w.length > 1 ? w.slice(1).join(" ") : n).toUpperCase().slice(0, 14); };
   const fmtD = d => (d >= 0 ? "+" : "−") + Math.abs(d).toFixed(3);
   // v48: a quick broadcast-style dip to black when you change camera (skipped with reduced motion)
   function camCut() { if (GP.reduceMotion && GP.reduceMotion()) return; const w = document.getElementById("ptw"); if (!w) return; let el = document.getElementById("ptCut"); if (!el) { el = document.createElement("div"); el.id = "ptCut"; el.className = "pt-cut"; w.appendChild(el); } el.classList.remove("go"); void el.offsetWidth; el.classList.add("go"); }
@@ -733,7 +745,7 @@
     return (G.turns = T);
   }
   const turnAt = (G, s) => { const T = turnsOf(G); if (!T.length) return 1; let best = 0, bd = 1e9; T.forEach((x, i) => { let d = Math.abs(x - s); d = Math.min(d, G.tr.len - d); if (d < bd) { bd = d; best = i; } }); return best + 1; };
-  const carTag = (G, a) => { if (!a || a === G.car) { const g = (G.opts.grid || []).find(q => q.mine) || {}; return `Car ${G.opts.num || g.num || 1} (${g.ab || "YOU"})`; } const g = (G.opts.grid || []).find(q => q.d === a.d) || {}; return `Car ${g.num || "?"} (${a.ab})`; };
+  const carTag = (G, a) => { if (!a || a === G.car) { const g = (G.opts.grid || []).find(q => q.mine) || {}; return String(g.ab || "")[0] === "#" ? `Car ${g.ab.slice(1)}` : `Car ${G.opts.num || g.num || 1} (${g.ab || "YOU"})`; } const g = (G.opts.grid || []).find(q => q.d === a.d) || {}; return String(a.ab || "")[0] === "#" ? `Car ${a.ab.slice(1)}` : `Car ${g.num || "?"} (${a.ab})`; };
   // a message from race control: shown in the FIA panel, with an optional decision a few seconds later
   function fia(G, title, lines, opts = {}) {
     G.fiaQ = (G.fiaQ || []).filter(m => m.until > G.clock).slice(-2);
@@ -1293,7 +1305,7 @@
       const roof = new THREE.Mesh(new THREE.BoxGeometry(w + 2, .6, 18), gM); roof.position.set(0, 14, 7); st.add(roof);
       const o = side * (HW + 22); st.position.set(p.x - Math.sin(p.ang) * o, 0, p.y + Math.cos(p.ang) * o); st.rotation.y = -p.ang + (side > 0 ? 0 : Math.PI); scene.add(st);
     };
-    addStand(0.01, 1, 90);
+    { const ok = [[.01, 90], [.01, 60], [.025, 60], [.004, 45], [.035, 45], [.05, 36]].find(([f, w]) => standFits(tr, f, 1, w, HW + 22, 16)); if (ok) addStand(ok[0], 1, ok[1]); G.mainStand = ok ? { f: ok[0], w: ok[1] } : null; } // v53: must fit (Monaco)
     // more grandstands at the big braking zones
     standSpots(G, 60, HW + 22, 16, 5).forEach(q => addStand(q.f, q.sd, 60));
     // low-poly trees, hills and blocky clouds
@@ -1690,7 +1702,13 @@
       V.lagA = (V.lagA || 0) + (U.clamp(c.ax || 0, -45, 20) - (V.lagA || 0)) * .07;
       const far = cam === "far", back = (far ? 9.4 : 6.1) + U.clamp(V.lagA * .03, -.75, .45) + (G.cfg.camDist || 0), hx = Math.cos(V.hs), hz = Math.sin(V.hs);
       // on hills the camera rides along the road behind you, and looks at the road just ahead
-      const camX = c.x - hx * back, camZ = c.y - hz * back; let gy = c.pit ? cy : hS(c.s - back); if (Yf) gy = Math.max(gy, Yf(camX, camZ));
+      // v53: camera collision. Where a hillside rises beside the road (Monaco), the camera used to be lifted up onto it and you saw
+      // a wall of ground; now it comes in closer to the car (like the racing games) until the ground isn't in the way
+      let bk = back; if (Yf && !c.pit) { const carY = hS(c.s) + 1; for (let it = 0; it < 6 && bk > 2.3; it++) { const x0 = c.x - hx * bk, z0 = c.y - hz * bk, rh = hS(c.s - bk), cY = rh + 2.1;
+          let blk = Yf(x0, z0) > rh + 1.1; for (const f of [.3, .55, .8]) if (!blk && Yf(c.x - hx * bk * f, c.y - hz * bk * f) > carY + (cY - carY) * f - .25) blk = true;
+          if (!blk) break; bk = Math.max(2.3, bk * .72); } }
+      V.camBk = V.camBk == null || bk < V.camBk ? bk : V.camBk + (bk - V.camBk) * .06; bk = V.camBk;
+      const camX = c.x - hx * bk, camZ = c.y - hz * bk; let gy = c.pit ? cy : hS(c.s - bk); if (Yf) gy = Math.max(gy, Yf(camX, camZ));
       V.camG = V.camG == null || Math.abs(V.camG - gy) > 8 ? gy : V.camG + (gy - V.camG) * .25;
       const buzz = G.cfg.shake === false || (GP.reduceMotion && GP.reduceMotion()) ? 0 : Math.sin(G.clock * 61) * .006 * U.clamp(c.v / 90, 0, 1) ** 2;
       camera.position.set(camX + sh, (far ? 3.0 : 2.12) - c.v * .0025 + sh + buzz + V.camG + (G.cfg.camH || 0), camZ);
@@ -1740,8 +1758,12 @@
       sh.fragmentShader = "varying vec3 vWP;\nfloat hsh(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }\nfloat vn(vec2 p){ vec2 i = floor(p), f = fract(p); f = f * f * (3. - 2. * f); return mix(mix(hsh(i), hsh(i + vec2(1., 0.)), f.x), mix(hsh(i + vec2(0., 1.)), hsh(i + vec2(1., 1.)), f.x), f.y); }\n" + sh.fragmentShader.replace("#include <map_fragment>", `#include <map_fragment>
         float m1 = vn(vWP.xz / 23.), m2 = vn(vWP.xz / 140. + 7.), m3 = vn(vWP.xz / 5.5 + 3.);
         diffuseColor.rgb *= .78 + m1 * .22 + m2 * .18 + m3 * .07;
-        diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(1.18, 1.08, .78), smoothstep(.62, .9, m2) * .55);`);
-    }; grassM.customProgramCacheKey = () => "grass-macro";
+        diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(1.18, 1.08, .78), smoothstep(.62, .9, m2) * .55);
+        // v53: steep ground (the hillsides between the levels of Monaco, cuttings, banks) is rock and scrub, not lawn or pavement
+        vec3 fn = normalize(cross(dFdx(vWP), dFdy(vWP))); float slope = 1. - abs(fn.y), rk = smoothstep(.16, .34, slope); // from the surface itself (the stored normals stay flat when Ultra lifts the ground)
+        vec3 rock = mix(vec3(.12, .11, .095), vec3(.2, .185, .155), m3) * (.85 + m1 * .3), scrub = vec3(.05, .085, .035) * (.8 + m3 * .4); // (linear colour)
+        diffuseColor.rgb = mix(diffuseColor.rgb, mix(rock, scrub, smoothstep(.45, .7, m1) * .8), rk);`);
+    }; grassM.customProgramCacheKey = () => "grass-macro-slope";
     const gseg = RIB_E ? Math.min(460, Math.ceil(size / 11)) : 1, ground = new THREE.Mesh(new THREE.PlaneGeometry(size, size, gseg, gseg), grassM); ground.rotation.x = -Math.PI / 2; ground.position.set(cx, -.06, cz); ground.receiveShadow = true; scene.add(ground);
     const corner = i => G.prof.v[i] < G.m.vmax * .8, near = (i, r) => { for (let k = -r; k <= r; k++) if (corner((i + k + tr.n) % tr.n)) return true; return false; };
     // gravel traps at the corners, asphalt run-off strip along the edges
@@ -2017,7 +2039,9 @@
       // flags waving in the crowd
       for (let k = 0; k < w / 6; k++) { const v = new THREE.Vector3(-w / 2 + 2 + Math.random() * (w - 4), 1.9 + Math.floor(Math.random() * 11) * .45, 0).applyMatrix4(st.matrixWorld); const r = Math.floor((v.y - 1.9) / .45); const vv = new THREE.Vector3(-w / 2 + 2 + Math.random() * (w - 4), 1.9 + r * .45, r * .9 + .1).applyMatrix4(st.matrixWorld); flagPts.push([vv.x, vv.y, vv.z, ang + Math.PI]); }
     };
-    addStand(.012, 1, 110, 0);
+    // v53 fix: the main grandstand was always put 40 m past the line, and at Monaco the last corner runs right through that spot,
+    // so a 110 m stand sat across the road. Now it has to fit like the others: shorter, or moved along, or left out.
+    { const ok = [[.012, 110], [.012, 70], [.025, 70], [.004, 50], [.035, 50], [.05, 40]].find(([f, w]) => standFits(tr, f, 1, w, HW + 20, 13)); if (ok) addStand(ok[0], 1, ok[1], 0); G.mainStand = ok ? { f: ok[0], w: ok[1] } : null; }
     standSpots(G, 70, HW + 20, 13, 10).forEach((q, i) => addStand(q.f, q.sd, 70, i + 1));
     const crowd = RR.crowd(rows, { gap: .5, empty: .03 }); scene.add(crowd);
     if (flagPts.length) scene.add(RR.flags(flagPts));
@@ -2047,11 +2071,11 @@
       rain = new THREE.LineSegments(rg, new THREE.LineBasicMaterial({ color: 0xdbe7f3, transparent: true, opacity: .45 })); rain.frustumCulled = false; scene.add(rain);
     }
     // cars
-    const eraS = RR.eraStyle(G.opts.year), mk = (col, o) => eraS === "modern" ? RR.f1Car(col, o) : RR.f1CarEra(eraS, col, Object.assign({ year: G.opts.year }, o));
+    const eraS = G.opts.carStyle || RR.eraStyle(G.opts.year), mk = (col, o, st) => (st = (o && o.style) || eraS) === "modern" ? RR.f1Car(col, o) : RR.f1CarEra(st, col, Object.assign({ year: G.opts.year }, o)); // v57: o.style = this car's own body (multi-class grids)
     const myHelmet = G.opts.myHelmet !== false && GP.Profile ? GP.Profile.helmetTex() : null;
     const car = mk(look.col || G.col, { num: G.opts.num, pat: look.pat != null ? look.pat : G.opts.pat, accent: look.accent, tri: look.tri, fin: look.fin, name: look.name, helmetTex: myHelmet }); scene.add(car);
     const ghost = makeCar(G.col, true); ghost.visible = false; scene.add(ghost);
-    const rivals = G.ai.map(a => { const g = (G.opts.grid || []).find(q => q.d === a.d) || {}, L = g.look || {}; const m = mk(L.col || a.col, { num: g.num, pat: L.pat != null ? L.pat : g.ti, accent: L.accent, tri: L.tri, fin: L.fin, name: L.name }); scene.add(m); return m; });
+    const rivals = G.ai.map(a => { const g = (G.opts.grid || []).find(q => q.d === a.d) || {}, L = g.look || {}; const m = mk(L.col || a.col, { num: g.num, pat: L.pat != null ? L.pat : g.ti, accent: L.accent, tri: L.tri, fin: L.fin, name: L.name, style: g.carStyle }); scene.add(m); return m; });
     const p2mesh = G.p2 ? (() => { const g = G.p2.g, L = g.look || {}; const m = mk(L.col || g.col, { num: g.num, pat: L.pat != null ? L.pat : g.ti, accent: L.accent, tri: L.tri, fin: L.fin, name: L.name }); scene.add(m); return m; })() : null;
     const camera = new THREE.PerspectiveCamera(66, 1, .05, 3200); scene.add(camera);
     const flare = null; // v51: the lens flare drew as a dull brown block; the sky shader now draws the sun disc and its glow
@@ -2709,7 +2733,7 @@
   }
   function drive(opts) {
     if (GP.Showroom) GP.Showroom.stop();
-    const tr = get(opts.circuit, opts.lenKm), m = carModel(opts.car || {}, opts.year), zones = zonesOf(tr), cfg = cfgNow();
+    const tr = get(opts.circuit, opts.lenKm), m = carModel(opts.car || {}, opts.year, opts.cls), zones = zonesOf(tr), cfg = cfgNow();
     pitSet(tr);
     if (opts.wet) { m.grip *= .8; m.vmax *= .93; }
     const prof = bestLap(tr, m, zones), diff = opts.diff || "normal", mode = opts.mode || "quali";
@@ -2724,7 +2748,7 @@
       cam: window.THREE ? (cfg.cam === "top" ? "chase" : cfg.cam) : "top", view: window.THREE ? "3d" : "2d", phase: "ready", ai: [], held: true, shake: 0,
       bat: 1, slm: false, boost: false, otLap: -9, stops: 0, mfdP: 0, brT: 420, dmg: DMG0(), pen: 0, tl: 0, limiter: false, inPL: false, paused: false,
       pitManualOn: (opts.pitMode || cfg.pitMode) === "manual", aiLevel: opts.aiLevel != null ? opts.aiLevel : { easy: 60, normal: 80, hard: 95, legend: 105 }[diff] || 80,
-      noAero: !!(opts.year && opts.year < 2011), noHyb: !!(opts.year && opts.year < 2009), drs: !!(opts.year && opts.year >= 2011 && opts.year < 2026),
+      noAero: opts.noAero != null ? !!opts.noAero : !!(opts.year && opts.year < 2011), noHyb: opts.noHyb != null ? !!opts.noHyb : !!(opts.year && opts.year < 2009), drs: opts.drs != null ? !!opts.drs : !!(opts.year && opts.year >= 2011 && opts.year < 2026), cls: opts.cls || null,
       street: !!(opts.street || (GP.Env && GP.Env.get(tr.id).street)), tod: opts.tod || (GP.Env && GP.Env.get(tr.id).night ? "night" : "day"),
       fuel: mode === "race" ? 1 : mode === "quali" ? .12 : .5, fuelPerM: 1 / (tr.len * Math.max(1, laps)),
       tyre: newTyres(opts.wet ? "I" : (opts.tyre || (mode === "race" ? "M" : "S")), mode === "race" ? 82 : 90),
@@ -2744,14 +2768,14 @@
       G.car.boxI = meG.ti || 0;
       G.ai = opts.grid.map((g, i) => {
         if (g.mine || g.mine2) return null;
-        const key = JSON.stringify(g.car || {}), mm = carModel(g.car || {}, opts.year); if (opts.wet) { mm.grip *= .8; mm.vmax *= .93; }
+        const gc = g.cls || opts.cls, key = JSON.stringify(g.car || {}) + "|" + (gc || ""), mm = carModel(g.car || {}, opts.year, gc); if (opts.wet) { mm.grip *= .8; mm.vmax *= .93; }
         const pr = profCache[key] || (profCache[key] = bestLap(tr, mm, zones));
         // lap time the sim expects from this car, relative to yours: you match your own sim pace by driving at the neutral ratio
         const target = G.opt * neutral * (g.pace && meG.pace ? g.pace / meG.pace : 1) * (1 + U.gauss() * .002);
-        const k = pr.T / target * persOf({ d: g.d, ab: g.ab, name: g.name }).r; // v50: racers a touch quicker in races, one-lap specialists a touch slower
+        const k = xcK(g, pr, target, opts, tr, zones, profCache) * persOf({ d: g.d, ab: g.ab, name: g.name }).r; // v50: racers a touch quicker in races, one-lap specialists a touch slower
         const lane = i % 2 ? -2.4 : 2.4, d = gridS(i), p = at(tr, d / tr.len);
         return { d: g.d, ab: g.ab, name: g.name, col: g.col, prof: pr, k, lane, laneT: lane, passT: 0, ph: Math.random() * 6, v: 0, dist: d, x: p.x - Math.sin(p.ang) * lane, y: p.y + Math.cos(p.ang) * lane, h: p.ang, fin: null,
-          ty: { c: opts.wet ? "I" : (g.tyre || "M"), w: 0 }, stops: 0, ot: -9, boxI: g.ti || 0, team: (g.look && g.look.name) || g.team || "" };
+          ty: { c: opts.wet ? "I" : (g.tyre || "M"), w: 0 }, stops: 0, ot: -9, boxI: g.ti || 0, team: (g.look && g.look.name) || g.team || "", cls: gc || "" };
       }).filter(Boolean);
     } else {
       // practice and qualifying start in your garage, like the F1 games: out of the box, down the pit lane, out lap
@@ -2764,7 +2788,7 @@
     // split-screen: a second human car (arrow keys, or a controller). It runs on the same physics, with its own damage,
     // tyres and battery: a "view" of the game state that shares the track, the rivals and the clock.
     if (mode === "race" && opts.grid.some(g => g.mine2)) {
-      const i2 = opts.grid.findIndex(g => g.mine2), g2 = opts.grid[i2], m2 = carModel(g2.car || {}, opts.year); if (opts.wet) { m2.grip *= .8; m2.vmax *= .93; }
+      const i2 = opts.grid.findIndex(g => g.mine2), g2 = opts.grid[i2], m2 = carModel(g2.car || {}, opts.year, opts.cls); if (opts.wet) { m2.grip *= .8; m2.vmax *= .93; }
       const car2 = newCar(tr, m2, ((gridS(i2) % tr.len) + tr.len) % tr.len); car2.v = 0; car2.dist = gridS(i2); const p = at(tr, car2.dist / tr.len), so = i2 % 2 ? -2.4 : 2.4;
       car2.x = p.x - Math.sin(p.ang) * so; car2.y = p.y + Math.cos(p.ang) * so; car2.lane = so; car2.boxI = g2.ti || 0;
       const G2 = Object.create(G); Object.assign(G2, { car: car2, m: m2, mBase: m2, prof: bestLap(tr, m2, zones), col: g2.col, dmg: DMG0(), tyre: newTyres(opts.wet ? "I" : "M", 82), bat: 1, slm: false, boost: false, brT: 420, pen: 0, tl: 0,
@@ -2897,7 +2921,7 @@
   // ---------- podium: the top three on the start straight, champagne, confetti, then the classification ----------
   function podium(G, order) {
     const V = G.V; if (!V || !window.THREE) return false;
-    const top = order.filter(x => x.fin != null).slice(0, 3); if (top.length < 1) return false;
+    const top = order.filter(x => x.fin != null && (!G.multi || x.cls === (G.opts.cls || ""))).slice(0, 3); if (top.length < 1) return false;
     const tr = G.tr, s0 = tr.len * .985, p0 = at(tr, s0 / tr.len), ref = x => x.mine ? G.car : x.mine2 ? G.p2.G2.car : x;
     G.ai.forEach(a => { if (!top.includes(a)) a.hide = true; });
     if (!top.some(x => x.mine)) { const pb = at(tr, ((s0 - 260) % tr.len + tr.len) % tr.len / tr.len); Object.assign(G.car, { x: pb.x, y: pb.y, h: pb.ang, v: 0, s: (s0 - 260 + tr.len) % tr.len, dist: G.car.dist }); }
@@ -3095,13 +3119,13 @@
     const dur = G.qs.dur, teamN = {}; teamN[meG.ti || 0] = 1;
     G.ai = opts.grid.map((g, i) => {
       if (g.mine) return null;
-      const key = JSON.stringify(g.car || {}), mm = carModel(g.car || {}, opts.year); if (opts.wet) { mm.grip *= .8; mm.vmax *= .93; }
+      const gc = g.cls || opts.cls, key = JSON.stringify(g.car || {}) + "|" + (gc || ""), mm = carModel(g.car || {}, opts.year, gc); if (opts.wet) { mm.grip *= .8; mm.vmax *= .93; }
       const pr = profCache[key] || (profCache[key] = bestLap(tr, mm, zones));
-      const target = G.opt * neutral * (g.pace && meG.pace ? g.pace / meG.pace : 1) * (1 + U.gauss() * .002), k = pr.T / target;
+      const target = G.opt * neutral * (g.pace && meG.pace ? g.pace / meG.pace : 1) * (1 + U.gauss() * .002), k = xcK(g, pr, target, opts, tr, zones, profCache);
       const bi = g.ti || 0, sp0 = boxSp(bi), s0 = pitS(tr, sp0), mate = teamN[bi] = (teamN[bi] || 0) + 1;
       // the first run: most go out in the first third, teammates a little apart (they share a garage)
       const wait = 6 + Math.random() * dur * .3 + (mate > 1 ? 25 + Math.random() * 20 : 0);
-      const a = { d: g.d, ab: g.ab, name: g.name, col: g.col, prof: pr, k, k0: k, lane: 0, laneT: 0, passT: 0, ph: Math.random() * 6, v: 0, dist: s0 > tr.len / 2 ? s0 - tr.len : s0, x: 0, y: 0, h: 0, fin: null,
+      const a = { d: g.d, ab: g.ab, name: g.name, col: g.col, cls: gc || "", prof: pr, k, k0: k, lane: 0, laneT: 0, passT: 0, ph: Math.random() * 6, v: 0, dist: s0 > tr.len / 2 ? s0 - tr.len : s0, x: 0, y: 0, h: 0, fin: null,
         ty: { c: "S", w: 0 }, stops: 0, ot: -9, boxI: bi, team: (g.look && g.look.name) || g.team || "", mate,
         qBest: null, fly: false, runLeft: Math.random() < .3 ? 2 : 1, runs: 0, hide: true, lapIdx: null };
       a.pit = { sp: sp0, v: 0, v0: 0, ph: "stop", t: wait, stop: wait, hold: 0, box: sp0, lane0: 0, slope0: 0, garage: true, gOff: mate > 1 ? 3.3 : -3.3 }; a.hide = false;
@@ -3233,7 +3257,7 @@
     }
   }
   function standingsNow(G) {
-    const me = { d: "me", ab: "YOU", col: G.col, dist: G.car.dist, mine: true, fin: G.myFin, stops: G.stops, ty: G.tyre, pit: G.car.pit };
+    const me = { d: "me", ab: "YOU", col: G.col, cls: G.opts.cls || "", dist: G.car.dist, mine: true, fin: G.myFin, stops: G.stops, ty: G.tyre, pit: G.car.pit };
     const list = G.ai.concat([me]); if (G.p2) { const P = G.p2, c2 = P.G2.car; list.push({ d: "p2", ab: P.g.ab || "P2", name: P.g.name, col: P.g.col, dist: c2.dist, mine2: true, fin: P.fin, stops: P.G2.stops || 0, ty: P.G2.tyre, pit: c2.pit }); }
     return list.sort((a, b) => (a.dnf ? 1 : 0) - (b.dnf ? 1 : 0) || ((a.fin != null && b.fin != null) ? a.fin - b.fin : a.fin != null ? -1 : b.fin != null ? 1 : b.dist - a.dist));
   }
@@ -3360,9 +3384,10 @@
     if (race) {
       if (G.clock - (G.towerT || 0) > .25) {
         G.towerT = G.clock;
-        const order = standingsNow(G), mi = order.findIndex(x => x.mine), from = U.clamp(mi - 3, 0, Math.max(0, order.length - 8));
+        const all = standingsNow(G), mc = G.multi = all.some(x => x.cls !== (G.opts.cls || "")), order = mc ? all.filter(x => x.cls === (G.opts.cls || "")) : all; // v57: a multi-class race: the tower and your position are your class's, like WEC TV
+        const mi = order.findIndex(x => x.mine), from = U.clamp(mi - 3, 0, Math.max(0, order.length - 8)), clsTag = mc ? `<s class="tw-cls c-${G.opts.cls}">${GP.Series && GP.Series.clsName ? GP.Series.clsName(G.opts.cls) : G.opts.cls}</s>` : "";
         const pr = $("ptPosR"); if (pr) pr.innerHTML = `<b>${mi + 1}</b><small>/ ${order.length}</small>`; G.whl = { pos: mi + 1, n: order.length, lap: Math.max(1, Math.min(G.laps, lapNo + 1)), laps: G.laps }; // v51: for the steering-wheel display
-        $("ptLeft").innerHTML = (h25 ? towerHead(G, `LAP <b>${Math.max(1, Math.min(G.laps, lapNo + 1))}</b> / ${G.laps}`) : `<div class="pt-pos">P${mi + 1}<small>/${order.length}</small></div>`) + order.slice(from, from + 8).map((x, i) => {
+        $("ptLeft").innerHTML = (h25 ? towerHead(G, `LAP <b>${Math.max(1, Math.min(G.laps, lapNo + 1))}</b> / ${G.laps}`) : `<div class="pt-pos">P${mi + 1}<small>/${order.length}</small></div>`) + clsTag + order.slice(from, from + 8).map((x, i) => {
           const L0 = order[0], gs = x.fin != null && L0.fin != null ? x.fin - L0.fin : (L0.fin != null ? G.laps * G.tr.len : L0.dist) - x.dist;
           const gap = x.dnf ? "OUT" : i + from === 0 ? "Leader" : x.pit ? "PIT" : "+" + Math.max(0, x.fin != null && L0.fin != null ? gs : gs / Math.max(20, G.car.v || 60)).toFixed(1);
           return `<div class="pt-row ${x.mine ? "me" : ""}"><b>${i + from + 1}</b><i style="background:${x.col}"></i><span>${U.esc(h25 ? surname(G, x) : x.ab)}</span><u style="border-color:${TY[x.ty.c].c}">${x.ty.c}</u><em>${gap}</em></div>`; }).join("");
@@ -3409,7 +3434,7 @@
     if (!save) { if (g.opts.onDone && !silent) g.opts.onDone(null); return; }
     if (g.qs) { g.opts.onDone && g.opts.onDone({ live: true, seg: g.qs.seg, times: g.qs.res || {}, best: g.best, opt: g.opt, ratio: g.best ? g.best / g.opt : null, laps: g.lapsDone }); return; }
     if (g.mode === "race") {
-      const order = standingsNow(g).map(x => ({ d: x.mine ? g.opts.grid.find(q => q.mine).d : x.mine2 ? g.p2.g.d : x.d, fin: x.fin, best: x.mine ? g.best : x.mine2 ? g.p2.best : x.prof.T / x.k, mine2: !!x.mine2, mine: !!x.mine, stops: x.stops || 0,
+      const order = standingsNow(g).map(x => ({ d: x.mine ? g.opts.grid.find(q => q.mine).d : x.mine2 ? g.p2.g.d : x.d, cls: x.cls || "", fin: x.fin, best: x.mine ? g.best : x.mine2 ? g.p2.best : x.prof.T / x.k, mine2: !!x.mine2, mine: !!x.mine, stops: x.stops || 0,
         out: x.mine && g.retired ? (g.retired === "Damage" ? "Accident" : "Retired") : x.dnf || null, frac: x.mine ? U.clamp(g.car.dist / (g.laps * g.tr.len), 0, 1) : x.dnf ? U.clamp(x.dist / (g.laps * g.tr.len), 0, 1) : 1 }));
       g.opts.onDone && g.opts.onDone({ order, best: g.best, laps: g.laps });
     } else g.opts.onDone && g.opts.onDone({ best: g.best, opt: g.opt, ratio: g.best ? g.best / g.opt : null, laps: g.lapsDone });
@@ -4165,5 +4190,5 @@
   GP.Track_sayTest = name => { if (NV && NB()) { const v = NV.find(x => x.name === name) || NV[0]; NB().postMessage({ type: "say", text: spoken("Radio check. Gap to Verstappen is 1.4s, push now. Box, box, box.", "eng"), voice: v.id, rate: 1.04, pitch: 1, vol: 1, radio: 1, tag: "test" }); return; } try { speechSynthesis.cancel(); const v = voices().find(x => x.name === name) || voices()[0]; const u = new SpeechSynthesisUtterance(spoken("Radio check. Gap to the car ahead is 1.4s, push now. Box, box, box.", "eng")); if (v) { u.voice = v; u.lang = v.lang; } speechSynthesis.speak(u); } catch (e) {} };
   // a screenshot of the race as it is now (for bug reports); "" when there is no race on screen
   const grab = () => new Promise(res => { if (!G || !G.V) return res(""); G.grabCb = res; setTimeout(() => { if (G && G.grabCb === res) { G.grabCb = null; res(""); } }, 900); });
-  GP.Track = { adaptN, grab, get, at, drawMap, drive, bestLap, carModel, zonesOf, cfgDefaults: CFG_DEF, _test: { yellowPass, wreckStep, lineTick, aiPitWhy, aiSkill, aiMistakeP, persOf, PERS, rc: { aiCrashOut, redFlag, addYellow, yellowAt }, pitK: () => ({ PIT, PIT_L, PIT_EXIT_LAT, BOX_LAT, GAR_FRONT, HW, pitS, pitLat, BOX0, BOX_GAP }), pitSet, pitFit, atSmooth, step, newCar, nearest, latMax, fia, incident, telView, state: () => G, tick: (dt) => { if (G) { tick(G, dt); if (G) rpRecord(G); } } } };
+  GP.Track = { adaptN, grab, get, at, drawMap, drive, bestLap, carModel, zonesOf, cfgDefaults: CFG_DEF, _test: { roadH: s => G ? hAt(G.tr, s) : 0, yellowPass, wreckStep, lineTick, aiPitWhy, aiSkill, aiMistakeP, persOf, PERS, rc: { aiCrashOut, redFlag, addYellow, yellowAt }, pitK: () => ({ PIT, PIT_L, PIT_EXIT_LAT, BOX_LAT, GAR_FRONT, HW, pitS, pitLat, BOX0, BOX_GAP }), pitSet, pitFit, atSmooth, step, newCar, nearest, latMax, fia, incident, telView, state: () => G, tick: (dt) => { if (G) { tick(G, dt); if (G) rpRecord(G); } } } };
 })();

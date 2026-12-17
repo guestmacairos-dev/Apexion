@@ -48,6 +48,10 @@
   const nowYear = () => Math.max(...D.years);
   const S = () => GP.cur && GP.cur.state;
   const save = () => GP.autosave();
+  // v56: careers in other series (F3, F2 ...): st.series; every race you drive uses that series' car and rules
+  const SER = st => st && st.series && GP.Series ? GP.Series.get(st.series) : null;
+  const serOpts = st => { const X = SER(st); return X ? { series: X.id, cls: X.cls, carStyle: X.car, drs: X.drs, noHyb: !X.hybrid, noAero: X.endurance ? true : undefined, year: 2025 } : {}; };
+  const drive = o => GP.Track.drive(Object.assign(o, serOpts(S())));
 
   // ---------- driver attributes (like the F1 games): Pace, Racecraft, Awareness, Experience ----------
   // OVR is worked out from these. Every race nudges them: out-qualify your teammate (pace), gain places (racecraft),
@@ -124,6 +128,7 @@
   GP.LIVERY = LIVERY;
   function carLook(st, t) {
     if (!t) return {};
+    if (SER(st)) return { col: t.col, accent: t.acc, name: t.n };
     const name = String(t.n || "").replace(/\s+'\d\d$/, ""), y = t.year || st.year, L = !t.cusCol && y >= 2022 && LIVERY[t.src || t.id];
     return L ? { col: L.col, accent: L.acc, tri: L.tri, fin: L.fin, pat: L.pat, name } : { col: t.col, pat: st.teams.indexOf(t), name };
   }
@@ -153,10 +158,19 @@
     const i = t.drivers.indexOf(did); return { did, r: t.dr[i] || 72, at: t.at && t.at[i], y };
   }
   function juniorDriver(id) {
+    if (/^(hy|gt)-/.test(id || "")) return wecDriver(id);
     const J = D.juniors, x = jrList().find(j => j.id === id); if (!x) return null;
     const d = juniorFrom(x, J.year, (x.series === "F2" ? J.f2 : J.f3).length);
     initAttrs(d, null, d._sk); d.at.exp = U.ri(34, 46); syncSk(d); delete d._sk;
     d.jr = null; d.rookie = true; delete d.jteam; return d;
+  }
+  // v57 WEC: one "driver" per car, its real crew sharing it (the sim treats the crew as one, rated by the car's line-up)
+  function wecDriver(id) {
+    const x = GP.Series.driver(id); if (!x) return null;
+    const t = GP.Series.teams(x.series).find(t => t.drivers[0] === id), sk = Math.round(U.clamp((t ? t.dr[0] : 82) - 6, 66, 88) * 10) / 10;
+    const d = { id, src: id, n: x.n, ab: x.ab, nat: x.nat, num: x.num, age: 30, sk, pot: sk, cons: U.ri(68, 82), wet: Math.round(U.clamp(sk + U.rnd(-4, 4), 55, 92)),
+      st: { st: 0, w: 0, pod: 0, pole: 0, pts: 0, t: 0 }, con: null, jr: null, crew: x.crew, academy: null };
+    initAttrs(d, null, sk); d.at.exp = U.ri(70, 92); syncSk(d); return d;
   }
   // what sits in seat i of a fantasy entry: the real driver, or your override
   function slotInfo(e, i) {
@@ -299,6 +313,97 @@
     addJuniors(st);
     return st;
   }
+  // ---------- v56: junior careers (F3, F2): the real 2026 grids and calendars, then offers to move up ----------
+  function seriesCal(id) {
+    const X = GP.Series.get(id), f1 = D.seasons[2026].cal;
+    // v57 WEC: the real event names and distances; rounds at circuits not in the game yet (Le Mans, Fuji) are left out until they are
+    if (X.endurance) return X.cal.filter(c => GP.Series.has(c)).map(c => { const len = (D.circuits[c] || {}).len || 5;
+      return { gp: X.names[c] || c, c, len, laps: Math.max(20, Math.round((X.km[c] || 1000) / len)), type: (D.circuits[c] || {}).type, end: 1, x: (X.pts.x || {})[c] || 1, res: null }; });
+    return X.cal.map(c => { const r = f1.find(q => q.c === c) || { gp: c, len: 5 }, len = r.len || 5;
+      return { gp: r.gp, c, len, laps: Math.max(8, Math.round(X.laps.feature / len)), slaps: Math.max(6, Math.round(X.laps.sprint / len)), type: r.type, res: null }; });
+  }
+  function seriesGrid(id, year) {
+    const teams = [], drv = {};
+    GP.Series.teams(id).forEach(T => {
+      const t = { id: T.id, src: "ser", n: T.n, col: T.col, acc: T.acc, eng: T.make || "Mecachrome", car: Object.assign({ rel: 95 }, T.car), budget: 20, dev: [], spent: 0, d: [] };
+      if (T.model) t.model = T.model;
+      T.drivers.forEach((did, k) => { const d = juniorDriver(did); if (!d) return; d.num = T.nums[k]; d.ser = id; drv[d.id] = d; t.d.push(d.id); });
+      while (t.d.length < (id === "f3" ? 3 : GP.Series.get(id).endurance ? 1 : 2)) { const r = genJunior(id.toUpperCase(), year); r.jr = null; r.num = 90 + t.d.length; drv[r.id] = r; t.d.push(r.id); }
+      teams.push(t);
+    });
+    return { teams, drv };
+  }
+  function newSeriesState(opts) {
+    const X = GP.Series.get(opts.series), { teams, drv } = seriesGrid(X.id, opts.year);
+    const st = { id: "f1-" + U.uid(), kind: "f1", v: 1, series: X.id, mode: "driver", name: opts.saveName, year: opts.year, calYear: 2026, fantasy: false,
+      teams, drv, cal: seriesCal(X.id), round: 0, pts: { d: {}, t: {} }, history: [], news: [], me: {}, weekend: null, offers: [], sponsor: null, rules: { prac: 1, qfmt: "one" }, jr: opts.jr || [] };
+    teams.forEach(t => t.d.forEach(id => { st.drv[id].con = { team: t.id, until: st.year, sal: 0 }; }));
+    return st;
+  }
+  // put your driver in a team's seat (the weaker driver makes way)
+  function seatMe(st, me, tid, txt) {
+    const t = team(st, tid) || st.teams[st.teams.length - 1], out = t.d.map(id => st.drv[id]).sort((a, b) => a.sk - b.sk)[0];
+    t.d = t.d.map(id => id === out.id ? me.id : id); delete st.drv[out.id];
+    me.num = out.num || me.num; st.drv[me.id] = me; st.me.driver = me.id; me.con = { team: t.id, until: st.year, sal: 0 };
+    news(st, txt || `🪖 ${me.n} joins ${t.n} for the ${st.year} ${SER(st) ? SER(st).name : "F1"} season!`);
+    return t;
+  }
+  // end of a junior season: champion, development, then offers: stay, step up a series, or (from F2) an F1 seat
+  function endSeriesSeason(st) {
+    const X = SER(st), sd = standings(st), champ = sd.ds[0], me = st.drv[st.me.driver], mine = sd.ds.findIndex(x => x.id === st.me.driver) + 1;
+    if (champ && st.drv[champ.id]) st.drv[champ.id].st.t++;
+    if (champ && champ.id === st.me.driver) addMile(st, `title:${X.id}:${st.year}`, `${st.year} ${X.name} Champion!`);
+    const myT = teamOf(st, st.me.driver), myS = { w: 0, pod: 0, pole: 0 };
+    st.cal.forEach(r => { if (r.res) { const o = r.res.order.find(x => x.d === st.me.driver); if (o && !o.dnf && o.pos === 1) myS.w++; if (o && !o.dnf && o.pos <= 3) myS.pod++; if (r.res.pole === st.me.driver) myS.pole++; }
+      if (r.sprint) { const o = r.sprint.order.find(x => x.d === st.me.driver); if (o && !o.dnf && o.pos === 1) myS.w++; if (o && !o.dnf && o.pos <= 3) myS.pod++; } });
+    st.history.push({ y: st.year, d: champ && champ.id, dn: champ && dname(st, champ.id), dp: champ && champ.pts, mine, series: X.id });
+    st.jr = (st.jr || []).concat([{ y: st.year, s: X.short, team: myT ? myT.n : "", pos: mine, of: sd.ds.length, pts: (sd.ds[mine - 1] || {}).pts || 0, w: myS.w, pod: myS.pod, pole: myS.pole }]);
+    // everyone develops over the winter (young drivers most)
+    Object.values(st.drv).forEach(d => { d.age++; if (!d.at) initAttrs(d, null); const A = d.at; ["pac", "rac", "awa"].forEach(k => { A[k] += (d.fm ? d.fm[k] : 0) * .35; if (d.fm) d.fm[k] *= .25; });
+      const g = d.age <= 23 ? U.rnd(1, 3) : U.rnd(0, 1.2); A.pac += g * .9; A.rac += g; A.awa += U.rnd(.3, 1.5); A.exp = Math.min(99, (A.exp || 40) + U.rnd(4, 8)); ["pac", "rac", "awa"].forEach(k => A[k] = r1(U.clamp(A[k], 40, 99))); syncSk(d); if (d.sk > d.pot && d.id !== st.me.driver) { A.pac -= d.sk - d.pot; syncSk(d); } });
+    st.offers = seriesOffers(st, X, mine, sd.ds.length);
+    st.seasonDone = { y: st.year, pos: mine, of: sd.ds.length, champ: champ && dname(st, champ.id) };
+    news(st, `🏁 Season over: ${champ ? dname(st, champ.id) : "?"} is the ${st.year} ${X.name} champion. You finished P${mine}.`);
+  }
+  // the offers on the table after a junior season (best first)
+  function seriesOffers(st, X, pos, n) {
+    const out = [], rank = id => GP.Series.teams(id).slice().sort((a, b) => (b.car.aero + b.pace) - (a.car.aero + a.pace)), half = l => Math.ceil(l.length / 2);
+    if (X.up === "f1") {
+      const f1 = D.seasons[2026].teams.slice().sort((a, b) => carScore(a.car, "x") - carScore(b.car, "x"));
+      if (pos === 1) out.push({ to: "f1", team: f1[U.ri(3, 5)].id, why: "Champion's prize: a midfield F1 seat" });
+      if (pos <= 3) out.push({ to: "f1", team: f1[U.ri(0, 2)].id, why: pos === 1 ? "Another F1 team wants you too" : `P${pos} in F2 gets you noticed: an F1 seat at a backmarker` });
+      if (pos <= 6 && pos > 3 && Math.random() < .5) out.push({ to: "f1", team: f1[0].id, why: "A late F1 offer from the slowest team" });
+      // v57: like many real F2 drivers, a factory endurance seat
+      if (GP.Series.get("hy") && (pos <= 6 || Math.random() < .5)) { const hy = rank("hy"); out.push({ to: "hy", team: hy[pos <= 3 ? U.ri(0, 4) : U.ri(5, hy.length - 1)].id, why: "A Hypercar factory team wants you for the World Endurance Championship" }); }
+    } else if (X.up) {
+      const up = rank(X.up);
+      if (pos <= 3) { out.push({ to: X.up, team: up[U.ri(0, 2)].id, why: `Top-3 in ${X.short}: a front-running ${GP.Series.get(X.up).short} seat` }); out.push({ to: X.up, team: up[U.ri(3, 5)].id, why: "A second step-up offer" }); }
+      else if (pos <= 8) out.push({ to: X.up, team: up[U.ri(half(up), up.length - 1)].id, why: `A ${GP.Series.get(X.up).short} seat with a smaller team` });
+    }
+    const here = rank(X.id), better = pos <= n / 3 ? here.slice(0, 3) : pos <= n * 2 / 3 ? here.slice(2, 7) : here.slice(half(here));
+    out.push({ to: X.id, team: U.pick(better).id, why: `Another season in ${X.short}` });
+    return out;
+  }
+  // sign an offer: a new season starts in that series (or your F1 career begins)
+  function takeOffer(st, o) {
+    const me = st.drv[st.me.driver], next = st.year + 1, jr = st.jr, nm = st.name, diff = st.diff;
+    me.con = null; me.rookie = true; me.st = { st: 0, w: 0, pod: 0, pole: 0, pts: 0, t: 0 };
+    let ns;
+    if (o.to === "f1") {
+      const entries = D.seasons[2026].teams.map(t => ({ year: 2026, teamId: t.id }));
+      ns = newState({ mode: "driver", entries, calYear: 2026, saveName: nm }); ns.year = next; ns.jr = jr;
+      Object.values(ns.drv).forEach(d => { if (d.con) d.con.until = Math.max(d.con.until, next); });
+      const t = ns.teams.find(x => x.src === o.team) || ns.teams[0], out = t.d.map(id => ns.drv[id]).sort((a, b) => a.sk - b.sk)[0];
+      t.d = t.d.map(id => id === out.id ? me.id : id); ns.freeAgents = [out.id]; out.con = null; ns.drv[me.id] = me; ns.me.driver = me.id;
+      me.con = { team: t.id, until: next + 1, sal: 1 }; me.ser = null;
+      news(ns, `🎉 ${me.n} makes the step up: an F1 debut with ${t.n} in ${next}!`); addMile(ns, `f1debut`, `Graduated to Formula 1 with ${t.n}`);
+    } else {
+      ns = newSeriesState({ series: o.to, year: next, saveName: nm, jr }); me.ser = o.to;
+      seatMe(ns, me, o.team, o.to === st.series ? `✍️ ${me.n} stays in ${SER(ns).short} with ${(ns.teams.find(t => t.id === o.team) || {}).n} for ${next}.` : `⬆️ ${me.n} moves up to ${SER(ns).name} with ${(ns.teams.find(t => t.id === o.team) || {}).n}!`);
+    }
+    ns.id = st.id; ns.diff = diff; ns.miles = (st.miles || []).concat(ns.miles || []); ns.history = st.history.concat(ns.history || []); ns.news = (ns.news || []).concat(st.news.slice(0, 10));
+    return ns;
+  }
   function salaryFor(sk) { return Math.round(Math.max(1, Math.pow(Math.max(0, sk - 60) / 38, 2.2) * 45) * 10) / 10; }
   const team = (st, id) => st.teams.find(t => t.id === id);
   const teamOf = (st, did) => st.teams.find(t => t.d.includes(did));
@@ -337,13 +442,15 @@
   function addMile(st, k, txt) { st.miles = st.miles || []; if (st.miles.some(m => m.k === k)) return; st.miles.push({ k, y: st.year, r: st.round + 1, gp: st.cal[st.round] ? st.cal[st.round].gp : "", txt }); news(st, "⭐ Milestone: " + txt); }
   function milestones(st, out, R) {
     const who = st.mode === "driver" ? [st.me.driver] : (team(st, st.me.team) || { d: [] }).d;
+    // v56: in a junior series the milestones are that series' ("first F3 win"), kept apart from your F1 ones
+    const X = SER(st), GPs = X ? X.short + " race" : "Grand Prix", kp = X ? X.id + ":" : "", gp = () => X ? st.cal[R.rnd].gp : st.cal[R.rnd].gp + " GP";
     out.filter(x => who.includes(x.d)).forEach(x => {
       const d = st.drv[x.d]; if (!d) return; const name = dname(st, x.d), pre = st.mode === "driver" ? "" : name + ": ";
-      if (MILE_STARTS.includes(d.st.st)) addMile(st, `${x.d}:st${d.st.st}`, d.st.st === 1 ? `${pre}first Grand Prix start` : `${pre}${d.st.st} Grand Prix starts`);
-      if (x.pts > 0 && d.st.pts === x.pts) addMile(st, `${x.d}:pts`, `${pre}first points (${U.ord(x.pos)} in the ${st.cal[R.rnd].gp} GP)`);
-      if (!x.dnf && x.pos <= 3 && MILE_PODS.includes(d.st.pod)) addMile(st, `${x.d}:pod${d.st.pod}`, d.st.pod === 1 ? `${pre}first podium (${st.cal[R.rnd].gp} GP)` : `${pre}${d.st.pod} podiums`);
-      if (!x.dnf && x.pos === 1 && MILE_WINS.includes(d.st.w)) addMile(st, `${x.d}:w${d.st.w}`, d.st.w === 1 ? `${pre}first Grand Prix win (${st.cal[R.rnd].gp} GP)!` : `${pre}${d.st.w} Grand Prix wins`);
-      if (R.poleD === x.d && d.st.pole === 1) addMile(st, `${x.d}:pole1`, `${pre}first pole position`);
+      if (MILE_STARTS.includes(d.st.st)) addMile(st, `${kp}${x.d}:st${d.st.st}`, d.st.st === 1 ? `${pre}first ${GPs} start` : `${pre}${d.st.st} ${GPs} starts`);
+      if (x.pts > 0 && d.st.pts === x.pts) addMile(st, `${kp}${x.d}:pts`, `${pre}first ${X ? X.short + " " : ""}points (${U.ord(x.pos)} in ${X ? "" : "the "}${gp()})`);
+      if (!x.dnf && x.pos <= 3 && MILE_PODS.includes(d.st.pod)) addMile(st, `${kp}${x.d}:pod${d.st.pod}`, d.st.pod === 1 ? `${pre}first ${X ? X.short + " " : ""}podium (${gp()})` : `${pre}${d.st.pod} ${X ? X.short + " " : ""}podiums`);
+      if (!x.dnf && x.pos === 1 && MILE_WINS.includes(d.st.w)) addMile(st, `${kp}${x.d}:w${d.st.w}`, d.st.w === 1 ? `${pre}first ${GPs} win (${gp()})!` : `${pre}${d.st.w} ${GPs} wins`);
+      if (R.poleD === x.d && d.st.pole === 1) addMile(st, `${kp}${x.d}:pole1`, `${pre}first ${X ? X.short + " " : ""}pole position`);
     });
     if (st.mode === "team") { const tp = out.filter(x => x.t === st.me.team); if (tp.some(x => x.pos === 1 && !x.dnf)) addMile(st, "team:w1", "the team's first win under you"); if (tp.filter(x => x.pos <= 3 && !x.dnf).length >= 2) addMile(st, "team:1-2", "a double podium for the team"); }
   }
@@ -391,6 +498,7 @@
       return null;
     }
     if (c.boxReq) { const t = c.boxReq; c.boxReq = null; return t; }
+    if (R.noStops && c.wear < 96) return null; // v56: F3 races and F2 sprints are run without a stop
     if (lapsLeft < 6) return null;
     const limit = c.tyre === "S" ? 62 : c.tyre === "M" ? 68 : 74;
     if (c.wear > limit || c.laps >= c.stopAt) return lapsLeft > 30 ? "H" : lapsLeft > 18 ? "M" : "S";
@@ -472,10 +580,11 @@
     const out = R.order.map((c, i) => {
       const pos = i + 1, dnf = !!c.out;
       const lapsDown = dnf ? 0 : Math.max(0, L - c.laps + Math.floor((c.time - lead.time) / (R.ref + 2)));
-      return { d: c.d, t: c.t, pos, dnf, why: c.out || "", gap: dnf ? null : c.time - lead.time, down: lapsDown, grid: c.grid, stops: c.stops, pts: !dnf && pos <= 10 ? PTS[pos - 1] : 0 };
+      return { d: c.d, t: c.t, pos, dnf, why: c.out || "", gap: dnf ? null : c.time - lead.time, down: lapsDown, grid: c.grid, stops: c.stops, pts: !dnf && pos <= 10 ? Math.round(((SER(st) ? SER(st).pts.feature : PTS)[pos - 1] || 0) * (R.r.x || 1)) : 0 };
     });
     const flOk = out.find(x => x.d === R.fl.d && !x.dnf && x.pos <= 10);
-    if (flOk && st.year >= 2019 && st.year <= 2024) flOk.pts += 1;
+    if (flOk && (SER(st) || (st.year >= 2019 && st.year <= 2024))) flOk.pts += SER(st) ? SER(st).pts.fl || 0 : 1; // v57: no fastest-lap point in WEC
+    if (SER(st)) { const pl = out.find(x => x.d === R.poleD); if (pl) pl.pts += SER(st).pts.pole; } // F2/F3: points for pole
     // record
     const rr = st.cal[R.rnd];
     rr.res = { order: out.map(x => ({ d: x.d, t: x.t, pos: x.pos, pts: x.pts, dnf: x.dnf, why: x.why, gap: x.gap, down: x.down, grid: x.grid })), fl: R.fl.d, flt: R.fl.t, wet: !!R.rain, pole: R.poleD };
@@ -507,13 +616,14 @@
     });
     st.round++;
     st.weekend = null;
-    if (st.mode === "driver") silly(st);
+    if (st.mode === "driver" && !SER(st)) silly(st);
     return out;
   }
   // quick whole race (no live view)
   function finishSprint(st, R) {
-    const L = R.r.laps, run = R.order.filter(c => !c.out), lead = run[0], SP = [8, 7, 6, 5, 4, 3, 2, 1];
+    const L = R.r.laps, run = R.order.filter(c => !c.out), lead = run[0], SP = SER(st) ? SER(st).pts.sprint : [8, 7, 6, 5, 4, 3, 2, 1];
     const out = R.order.map((c, i) => { const pos = i + 1, dnf = !!c.out; return { d: c.d, t: c.t, pos, dnf, gap: dnf ? null : c.time - lead.time, down: dnf ? 0 : Math.max(0, L - c.laps + Math.floor((c.time - lead.time) / (R.ref + 2))), grid: c.grid, pts: !dnf && pos <= 8 ? SP[pos - 1] : 0 }; });
+    if (SER(st) && R.fl) { const f = out.find(x => x.d === R.fl.d && !x.dnf && x.pos <= 10); if (f) f.pts += SER(st).pts.fl; }
     const rr = st.cal[R.rnd]; rr.sprint = { order: out };
     out.forEach(x => { const d = st.drv[x.d]; if (!d) return; st.pts.d[x.d] = (st.pts.d[x.d] || 0) + x.pts; st.pts.t[x.t] = (st.pts.t[x.t] || 0) + x.pts; d.st.pts += x.pts; });
     news(st, `⚡ ${dname(st, out[0].d)} wins the ${rr.gp} sprint.`);
@@ -612,6 +722,7 @@
 
   // ---------- end of season ----------
   function endSeason(st) {
+    if (SER(st)) return endSeriesSeason(st);
     const sd = standings(st);
     const champ = sd.ds[0], cons = sd.ts[0];
     if (champ && st.drv[champ.id]) st.drv[champ.id].st.t++;
@@ -713,10 +824,10 @@
     { id: "home", label: "Home", ic: "🏠", a: "f1:go" }, { id: "race", label: "Race weekend", ic: "🏁", a: "f1:go" },
     { id: "stand", label: "Standings", ic: "📊", a: "f1:go" }, { id: "cal", label: "Calendar", ic: "🗓️", a: "f1:go" },
     { id: "me", label: st.mode === "team" ? "Your team" : "Your career", ic: st.mode === "team" ? "🔧" : "🪖", a: "f1:go" },
-    ...(st.mode === "driver" ? [{ id: "contract", label: "Contracts", ic: "📝", a: "f1:go" }] : []), { id: "hq", label: "Team HQ", ic: "🏢", a: "f1:hq" }, { id: "house", label: "Your house", ic: "🏡", a: "f1:home3d" },
+    ...(st.mode === "driver" && !SER(st) ? [{ id: "contract", label: "Contracts", ic: "📝", a: "f1:go" }] : []), { id: "hq", label: "Team HQ", ic: "🏢", a: "f1:hq" }, { id: "house", label: "Your house", ic: "🏡", a: "f1:home3d" },
     { id: "drivers", label: st.mode === "team" ? "Driver market" : "Drivers", ic: "👥", a: "f1:go" },
     { id: "settings", label: "Settings", ic: "⚙️", a: "f1:go" }, "-",
-    { id: "teams", label: "Teams & cars", ic: "🏎️", a: "f1:go", more: 1 }, { id: "jr", label: "Juniors (F2/F3)", ic: "🌱", a: "f1:go", more: 1 },
+    { id: "teams", label: "Teams & cars", ic: "🏎️", a: "f1:go", more: 1 }, ...(SER(st) ? [] : [{ id: "jr", label: "Juniors (F2/F3)", ic: "🌱", a: "f1:go", more: 1 }]),
     { id: "hist", label: "Save history", ic: "🏆", a: "f1:go", more: 1 }, { id: "boards", label: "Leaderboards", ic: "🏆", a: "f1:go", more: 1 }, { id: "ency", label: "F1 history 1950–" + nowYear(), ic: "📚", a: "f1:go", more: 1 }, { id: "freeroam", label: "Free roam", ic: "🏁", a: "fr:open", more: 1 }
   ];
   let page = "home", sub = {};
@@ -802,7 +913,7 @@
     const r = st.cal[st.round], c = D.circuits[r.c] || {}, w = wk(st), sp = w.list.includes("sprint");
     const wetP = WET[r.c] != null ? WET[r.c] : .14, rain = w.rain !== undefined ? w.rain : null, ruleW = rules(st).weather;
     const fc = ruleW === "dry" ? "☀️ Dry (setting)" : ruleW === "wet" ? "🌧 Wet (setting)" : w.rain !== undefined ? (rain ? (rain.from === 0 ? "🌧 Wet from the start" : `🌦 Rain expected around lap ${rain.from + 1}`) : "☀️ Dry") : (wetP >= .25 ? "🌦 Rain likely" : wetP >= .12 ? "⛅ Chance of rain" : "☀️ Dry");
-    return `<div class="gp-hero" style="--tc:${(teamOf(st, myCars(st)[0]) || {}).col || "#e10600"}"><div><div class="dim">Round ${st.round + 1} of ${st.cal.length} · ${st.year}${sp ? ` · <span class="sprint-tag">⚡ SPRINT WEEKEND</span>` : ""}</div><h1>${U.flag(c.nat)} ${esc(r.gp)} Grand Prix</h1>
+    return `<div class="gp-hero" style="--tc:${(teamOf(st, myCars(st)[0]) || {}).col || "#e10600"}"><div><div class="dim">Round ${st.round + 1} of ${st.cal.length} · ${st.year}${sp && !SER(st) ? ` · <span class="sprint-tag">⚡ SPRINT WEEKEND</span>` : ""}</div><h1>${U.flag(c.nat)} ${esc(r.gp)} ${SER(st) ? "· " + SER(st).name : "Grand Prix"}</h1>${r.x > 1 ? `<div class="sprint-tag" style="display:inline-block;margin-top:4px">×${r.x} POINTS</div>` : ""}
         <div class="muted">${esc(c.n || r.c)}${c.place ? " · " + esc(c.place) : ""}</div></div><div class="grow"></div>
         <div class="hero-stats"><div><b>${r.laps}</b><span>Laps</span></div><div><b>${(r.len || 5).toFixed(3)}</b><span>km</span></div>${c.turns ? `<div><b>${c.turns}</b><span>Turns</span></div>` : ""}<div><b>${POWER.includes(r.c) ? "Power" : AERO.includes(r.c) ? "Downforce" : "Balanced"}</b><span>Key to speed</span></div><div><b>${fc}</b><span>Forecast</span></div></div></div>
       ${weekendBar(st, w)}${lastSessionCard(st, w)}${sessionCard(st, w, r)}`;
@@ -818,6 +929,7 @@
   const SPRINTS = { 2021: ["Great Britain", "Italy", "São Paulo"], 2022: ["Emilia Romagna", "Austria", "São Paulo"], 2023: ["Azerbaijan", "Austria", "Belgium", "Qatar", "United States", "São Paulo"],
     2024: ["China", "Miami", "Austria", "United States", "São Paulo", "Qatar"], 2025: ["China", "Miami", "Belgium", "United States", "São Paulo", "Qatar"], 2026: ["China", "Miami", "Canada", "Great Britain", "Netherlands", "Singapore"] };
   function isSprint(st, rnd) {
+    if (SER(st)) return !SER(st).endurance;
     const m = rules(st).sprint, r = st.cal[rnd]; if (!r || m === "off") return false;
     if (m === "every") return true;
     if (m === "random") { const v = i => Math.abs(Math.sin(st.year * 12.9898 + i * 78.233)) % 1; const pick = st.cal.map((_, i) => i).sort((a, b) => v(a) - v(b)).slice(0, 6); return pick.includes(rnd); }
@@ -826,6 +938,7 @@
   const STAGE_N = { fp1: "Practice 1", fp2: "Practice 2", fp3: "Practice 3", sq: "Sprint Qualifying", sprint: "Sprint", quali: "Qualifying", race: "Race" };
   const STAGE_S = { fp1: "FP1", fp2: "FP2", fp3: "FP3", sq: "SQ", sprint: "SPRINT", quali: "QUALI", race: "RACE" };
   function stagesFor(st) {
+    if (SER(st)) return SER(st).endurance ? ["fp1", "quali", "race"] : ["fp1", "quali", "sprint", "race"];
     const R_ = rules(st), sp = isSprint(st, st.round), fp = sp ? Math.min(1, R_.prac) : R_.prac, out = [];
     for (let i = 1; i <= fp; i++) out.push("fp" + i);
     if (sp) out.push("sq", "sprint");
@@ -839,6 +952,8 @@
     return w;
   }
   const curStage = w => w.list[w.i];
+  // F2/F3: the sprint grid is the qualifying order with the top 10 reversed
+  function serGrid(st, w) { if (!SER(st) || !w.grid) return; const g = w.grid.map(x => Object.assign({}, x)), top = g.slice(0, 10).reverse(); w.sgrid = top.concat(g.slice(10)).map((x, i) => Object.assign(x, { pos: i + 1 })); }
   // ----- practice: run laps (or let the team do it) to learn the track; knowledge is worth up to ~0.15 s a lap -----
   function simPractice(st, key, drove) {
     const w = wk(st), R = makeRace(st, st.round, { setup: w.setup }), wet = rainingAt(R, 0);
@@ -868,7 +983,7 @@
     const w = wk(st), R = makeRace(st, st.round, { setup: w.setup }), drove = (w.qdrove || {})[key] || {};
     const g = qualifyKO(st, R, Object.fromEntries(Object.entries(drove).map(([k, v]) => [k, v])));
     const grid = g.map(x => ({ d: x.d, t: x.t, pos: x.pos, time: x.time, gap: x.gap, drove: x.drove, seg: x.seg }));
-    if (key === "sq") w.sgrid = grid; else w.grid = grid;
+    if (key === "sq") w.sgrid = grid; else w.grid = grid; serGrid(st, w);
     w.sess[key] = { done: 1 }; w.i++; qPending = key;
     return grid;
   }
@@ -897,7 +1012,7 @@
       const q1 = O.q[0], q2 = O.q[1], q3 = O.q[2], c1 = osCut(n, 1);
       const all = q3.map(x => Object.assign({}, x, { seg: 3 })).concat(q2.slice(10).map(x => Object.assign({}, x, { seg: 2 })), q1.slice(c1).map(x => Object.assign({}, x, { seg: 1 })));
       all.forEach((x, i) => { x.pos = i + 1; x.gap = x.time - all[0].time; });
-      if (k === "sq") w.sgrid = all; else w.grid = all;
+      if (k === "sq") w.sgrid = all; else w.grid = all; serGrid(st, w);
       w.sess[k] = { done: 1 }; w.i++; delete w.os[k]; qPending = k;
       return { seg, res, done: all };
     }
@@ -934,7 +1049,7 @@
     }
   }
   function weekendBar(st, w) {
-    return `<div class="wk-bar">${w.list.map((k, i) => `<div class="wk-step ${i < w.i ? "done" : i === w.i ? "now" : ""}"><b>${STAGE_S[k]}</b><span>${i < w.i ? "✓ Done" : i === w.i ? "Now" : ""}</span></div>`).join("")}</div>`;
+    return `<div class="wk-bar">${w.list.map((k, i) => `<div class="wk-step ${i < w.i ? "done" : i === w.i ? "now" : ""}"><b>${SER(st) && !SER(st).endurance && k === "race" ? "FEATURE" : STAGE_S[k]}</b><span>${i < w.i ? "✓ Done" : i === w.i ? "Now" : ""}</span></div>`).join("")}</div>`;
   }
   function timesheet(st, res, mineOnly) {
     const show = res.filter((x, i) => i < 10 || isMine(st, x.d, x.t));
@@ -988,13 +1103,13 @@
   GP.on("f1:pracdrive", el => {
     const st = S(), w = wk(st), id = el.dataset.d, r = st.cal[st.round], t = teamOf(st, id) || team(st, st.me.team), k = curStage(w);
     const R = makeRace(st, st.round, { setup: w.setup });
-    GP.Track.drive({ mode: "practice", circuit: r.c, lenKm: r.len, car: t.car, col: t.col, num: (st.drv[id] || {}).num, pat: st.teams.indexOf(t), look: carLook(st, t), driverName: dname(st, id), title: `${r.gp} GP · ${STAGE_N[k]}`, wet: rainingAt(R, 0), diff: st.diff,
+    drive({ mode: "practice", circuit: r.c, lenKm: r.len, car: t.car, col: t.col, num: (st.drv[id] || {}).num, pat: st.teams.indexOf(t), look: carLook(st, t), driverName: dname(st, id), title: `${r.gp} GP · ${STAGE_N[k]}`, wet: rainingAt(R, 0), diff: st.diff,
       onDone: res => { if (!res || !res.best) { GP.toast("No timed laps. Simulate the session or try again"); return; } simPractice(st, k, { [id]: { ratio: res.ratio, laps: res.laps.length } }); save(); render(); GP.toast(`${STAGE_N[k]}: best lap ${(res.ratio * 100).toFixed(1)}% of perfect over ${res.laps.length} laps`); } });
   });
   GP.on("f1:qdrive", el => {
     const st = S(), w = wk(st), id = el.dataset.d, r = st.cal[st.round], t = teamOf(st, id) || team(st, st.me.team), k = curStage(w);
     const R = makeRace(st, st.round, { setup: w.setup });
-    GP.Track.drive({ circuit: r.c, lenKm: r.len, car: t.car, col: t.col, num: (st.drv[id] || {}).num, pat: st.teams.indexOf(t), look: carLook(st, t), driverName: dname(st, id), title: `${r.gp} GP · ${STAGE_N[k]}`, wet: rainingAt(R, 0), max: 3, diff: st.diff,
+    drive({ circuit: r.c, lenKm: r.len, car: t.car, col: t.col, num: (st.drv[id] || {}).num, pat: st.teams.indexOf(t), look: carLook(st, t), driverName: dname(st, id), title: `${r.gp} GP · ${STAGE_N[k]}`, wet: rainingAt(R, 0), max: 3, diff: st.diff,
       onDone: res => {
         if (!res || !res.best) { if (res) GP.toast("No timed lap, so the sim will do it"); return; }
         ((w.qdrove = w.qdrove || {})[k] = w.qdrove[k] || {})[id] = res.ratio;
@@ -1006,7 +1121,7 @@
   GP.on("f1:osdrive", el => {
     const st = S(), w = wk(st), id = el.dataset.d, r = st.cal[st.round], t = teamOf(st, id) || team(st, st.me.team), k = curStage(w), seg = osState(w, k).seg;
     const R = makeRace(st, st.round, { setup: w.setup });
-    GP.Track.drive({ circuit: r.c, lenKm: r.len, car: t.car, col: t.col, num: (st.drv[id] || {}).num, pat: st.teams.indexOf(t), look: carLook(st, t), driverName: dname(st, id), title: `${r.gp} GP · ${STAGE_N[k]} · Q${seg}`, wet: rainingAt(R, 0), max: 1, diff: st.diff,
+    drive({ circuit: r.c, lenKm: r.len, car: t.car, col: t.col, num: (st.drv[id] || {}).num, pat: st.teams.indexOf(t), look: carLook(st, t), driverName: dname(st, id), title: `${r.gp} GP · ${STAGE_N[k]} · Q${seg}`, wet: rainingAt(R, 0), max: 1, diff: st.diff,
       onDone: res => {
         const st2 = S(), w2 = wk(st2); if (curStage(w2) !== k || !w2.os || !w2.os[k] || w2.os[k].seg !== seg) return;
         const O = w2.os[k];
@@ -1026,7 +1141,7 @@
     const grid = ids.map(d => { const c = R.cars.find(x => x.d === d), tm = team(st, c.t), dd = st.drv[d] || {};
       const lap = pace(R, c, wet, true) + (R.setup[d] === "q" ? -.12 : R.setup[d] === "r" ? .08 : 0) + U.gauss() * (.12 + (100 - (c.cons || 80)) * .002);
       return { d, ab: dd.ab || dname(st, d).slice(0, 3).toUpperCase(), name: dname(st, d), col: tm.col, car: tm.car, pace: lap, tyre: "S", ti: st.teams.indexOf(tm), num: dd.num, look: carLook(st, tm), mine: d === id }; });
-    GP.Track.drive({ mode: "quali", circuit: r.c, lenKm: r.len, car: t.car, col: t.col, num: (st.drv[id] || {}).num, pat: st.teams.indexOf(t), look: carLook(st, t), boxI: st.teams.indexOf(t), driverName: dname(st, id), title: `${r.gp} GP · ${STAGE_N[k]} · Q${seg}`, wet, diff: st.diff,
+    drive({ mode: "quali", circuit: r.c, lenKm: r.len, car: t.car, col: t.col, num: (st.drv[id] || {}).num, pat: st.teams.indexOf(t), look: carLook(st, t), boxI: st.teams.indexOf(t), driverName: dname(st, id), title: `${r.gp} GP · ${STAGE_N[k]} · Q${seg}`, wet, diff: st.diff,
       grid, neutral: neutralOf(st), live: { seg, mins: L, cut: seg < 3 ? osCut(R.cars.length, seg) : 0 },
       onDone: res => {
         const st2 = S(), w2 = wk(st2); if (!res || !res.live || curStage(w2) !== k || !w2.os || !w2.os[k] || w2.os[k].seg !== seg) return;
@@ -1142,7 +1257,7 @@
   GP.on("f1:drive", el => {
     const st = S(), w = st.weekend, id = el.dataset.d, r = st.cal[st.round], t = teamOf(st, id) || team(st, st.me.team);
     const R = makeRace(st, st.round, { setup: w.setup });
-    GP.Track.drive({ circuit: r.c, lenKm: r.len, car: t.car, col: t.col, look: carLook(st, t), driverName: dname(st, id), title: `${r.gp} GP qualifying`, wet: rainingAt(R, 0), max: 3, diff: st.diff,
+    drive({ circuit: r.c, lenKm: r.len, car: t.car, col: t.col, look: carLook(st, t), driverName: dname(st, id), title: `${r.gp} GP qualifying`, wet: rainingAt(R, 0), max: 3, diff: st.diff,
       onDone: res => {
         if (!res || !res.best) { if (res) GP.toast("No timed lap, so the sim will do your qualifying"); return; }
         (w.drove = w.drove || {})[id] = res.ratio; save(); render();
@@ -1158,7 +1273,8 @@
   });
   function prepRace(st, sprint) {
     const w = wk(st), R = makeRace(st, st.round, { setup: w.setup });
-    if (sprint) { R.sprint = true; R.r = Object.assign({}, R.r, { laps: Math.ceil(R.r.laps / 3) }); }
+    if (sprint) { R.sprint = true; R.r = Object.assign({}, R.r, { laps: R.r.slaps || Math.ceil(R.r.laps / 3) }); }
+    if (SER(st) && (sprint || !SER(st).stops)) R.noStops = true;
     R.grid = sprint ? w.sgrid : w.grid;
     R.poleD = R.grid[0].d;
     R.cars.forEach(c => { if (w.tyres[c.d]) c.startTyre = w.tyres[c.d]; else if (c.mine) c.startTyre = "M"; if (w.setup[c.d] === "r") c.cons += 3; });
@@ -1181,7 +1297,7 @@
     if (racePick.laps == null) racePick.laps = rules(st).raceLen;
     const lapsOf = v => v < 1.5 ? Math.max(2, Math.round(r.laps * v)) : Math.min(v, r.laps);
     GP.modal(`<div class="row"><h2>🎮 Drive the ${esc(r.gp)} ${racePick.sprint ? "Sprint" : "GP"}</h2><div class="grow"></div><button class="btn sm" data-a="gp:close">Cancel</button></div>
-      <div class="muted" style="margin-bottom:14px">You race the whole field wheel to wheel in 3D, with 2026 rules: Straight Line Mode in the blue zones, Overtake Mode when you're within a second at the line, a battery to manage, tyre wear and pit stops. The race is shortened so it's playable; gaps are scaled up for the full ${r.laps}-lap result.</div>
+      <div class="muted" style="margin-bottom:14px">${SER(st) && SER(st).endurance ? `You race the ${esc(SER(st).short)} field in 3D, sharing the track with the ${esc(GP.Series.get(SER(st).other).short)} cars: ${SER(st).cls === "hy" ? "get past the slower GT3s without losing time" : "the faster Hypercars come through, so give them room without losing your place"}. Only your class counts in the results. The race is shortened so it's playable; gaps are scaled up for the full ${r.laps}-lap result.</div><div hidden>` : ""}You race the whole field wheel to wheel in 3D, with 2026 rules: Straight Line Mode in the blue zones, Overtake Mode when you're within a second at the line, a battery to manage, tyre wear and pit stops. The race is shortened so it's playable; gaps are scaled up for the full ${r.laps}-lap result.</div>
       ${mine.length > 1 ? `<h3>Who are you driving?</h3><div class="row wrap" style="margin-bottom:14px">${mine.map(id => `<button class="btn sm ${racePick.d === id ? "pri" : ""}" data-a="f1:racedrv" data-d="${id}">${esc(dname(st, id))} · P${grid.find(g => g.d === id).pos}</button>`).join("")}</div><div class="dim" style="font-size:12.5px;margin:-6px 0 14px">Your other car is driven by the sim.</div>` : ""}
       <h3>Race length</h3><div class="row wrap" style="margin-bottom:16px">${[[3, "3 laps"], [5, "5 laps"], [10, "10 laps"], [.25, "25%"], [.5, "50%"], [1, "Full distance"]].map(([n, l]) => `<button class="btn sm ${racePick.laps === n ? "pri" : ""}" data-a="f1:racelaps" data-k="${n}">${l} <span class="dim">${lapsOf(n)} laps</span></button>`).join("")}</div>
       <button class="btn pri" data-a="f1:racego">Start on the grid ›</button><button class="btn" data-a="f1:racetv" title="The game drives your car; you watch it like a TV broadcast, with commentary">📺 Watch on TV</button>`);
@@ -1200,13 +1316,18 @@
       const tyre = w.tyres[g.d] || (g.pos <= 10 ? "M" : U.pick(["M", "H", "S"]));
       return { d: g.d, ab: d.ab || dname(st, g.d).slice(0, 3).toUpperCase(), name: dname(st, g.d), col: t.col, car: t.car, pace: lap, tyre, ti: st.teams.indexOf(t), num: d.num, look: carLook(st, t), mine: g.d === me };
     });
+    // v57 WEC: the other class shares the track (it isn't in your championship: it's traffic to get through, or to keep out of the way of)
+    const X = SER(st); if (X && X.other) { const avg = grid.reduce((a, g) => a + g.pace, 0) / grid.length, O = GP.Series.get(X.other), tf = GP.Series.traffic(X.id, 12);
+      tf.forEach((g, i) => { g.pace = avg + (i - tf.length / 2) * .04 + U.gauss() * .1; g.cls = O.cls; });
+      if (GP.Series.cls(O.cls).v > GP.Series.cls(X.cls).v) grid.unshift(...tf); else grid.push(...tf); }
     const t = teamOf(st, me) || team(st, st.me.team);
     GP.close();
-    GP.Track.drive({ mode: "race", engine: t.eng, circuit: r.c, lenKm: r.len, car: t.car, col: t.col, num: (st.drv[me] || {}).num, pat: st.teams.indexOf(t), look: carLook(st, t), boxI: st.teams.indexOf(t), driverName: dname(st, me), title: `${r.gp} ${R.sprint ? "Sprint" : "Grand Prix"}`, wet: rainingAt(R, 0), weather: R.rain && R.rain.from > 0 ? "dyn" : undefined, formation: !R.sprint, diff: st.diff,
+    drive({ mode: "race", engine: t.eng, circuit: r.c, lenKm: r.len, car: t.car, col: t.col, num: (st.drv[me] || {}).num, pat: st.teams.indexOf(t), look: carLook(st, t), boxI: st.teams.indexOf(t), driverName: dname(st, me), title: SER(st) && SER(st).endurance ? `${r.gp} · ${SER(st).short}` : `${r.gp} ${R.sprint ? "Sprint" : SER(st) ? SER(st).short + " Feature race" : "Grand Prix"}`, wet: rainingAt(R, 0), weather: R.rain && R.rain.from > 0 ? "dyn" : undefined, formation: !R.sprint, diff: st.diff,
       laps: lapsN, fullLaps: r.laps, broadcast: tvOn, tyre: R.sprint ? (w.tyres[me] || "M") : (w.tyres[me] || "M"), grid, neutral: neutralOf(st),
       onDone: res => { if (res) applyDrivenRace(st, R, res); } });
   });
   function applyDrivenRace(st, R, res) {
+    res = Object.assign({}, res, { order: res.order.filter(x => R.cars.some(c => c.d === x.d)) }); // v57: the other WEC class was traffic, not part of this championship
     startRace(st, R, R.grid);
     // gaps from a short race are stretched a bit (not fully: you'd all be laps apart)
     const L = R.r.laps, scale = Math.min(4, L / res.laps), lead = res.order[0].fin;
@@ -1295,7 +1416,9 @@
   GP.on("f1:livedone", () => { cancelAnimationFrame(live.raf); clearTimeout(live.timer); const st = S(), R = live.R, rnd = R.sprint ? st.round : st.round - 1; live = null; GP.close(); afterRace(st, R, rnd); });
 
   // ----- your team / your career -----
-  PAGES.me = st => (st.mode === "team" ? teamPage(st) : careerPage(st)) + milesCard(st);
+  // v56: your junior seasons (F3, F2) on your career page, also after you reach F1
+  const jrCard = st => st.jr && st.jr.length ? `<div class="card"><h3>🌱 Junior career</h3><table><tr><th>Year</th><th>Series</th><th>Team</th><th class="r">Pos</th><th class="r">Wins</th><th class="r">Podiums</th><th class="r">Poles</th><th class="r">Pts</th></tr>${st.jr.map(j => `<tr><td>${j.y}</td><td>${esc(j.s)}</td><td>${esc(j.team)}</td><td class="r"><b>P${j.pos}</b><span class="dim">/${j.of}</span></td><td class="r">${j.w}</td><td class="r">${j.pod}</td><td class="r">${j.pole}</td><td class="r">${j.pts}</td></tr>`).join("")}</table></div>` : "";
+  PAGES.me = st => (st.mode === "team" ? teamPage(st) : careerPage(st)) + jrCard(st) + milesCard(st);
   // v48: what the car's strengths mean when you drive it (aero = fast corners, chassis = slow corners, power = straights)
   function carCharacter(car) { const k = [["aero", "Strong aero: quickest through fast corners (Silverstone, Suzuka, Spa)"], ["chassis", "Strong chassis: good mechanical grip in slow, twisty corners (Monaco, Hungaroring, Singapore)"], ["power", "Strong power unit: fastest on the straights (Monza, Baku, Las Vegas)"]].sort((x, y) => (car[y[0]] || 0) - (car[x[0]] || 0)), top = car[k[0][0]] || 0, next = car[k[1][0]] || 0;
     return top - next < 2 ? "A balanced car: no circuit type suits it much better than another." : k[0][1] + "."; }
@@ -1447,7 +1570,7 @@
   });
   GP.on("f1:hqsim", () => {
     const st = S(), r = st.cal[st.round], t = hqTeam(st), me = st.mode === "driver" ? st.me.driver : t.d[0]; GP.HQ.close(true);
-    GP.Track.drive({ mode: "practice", circuit: r.c, lenKm: r.len, car: t.car, col: t.col, num: (st.drv[me] || {}).num, look: carLook(st, t), boxI: st.teams.indexOf(t), driverName: dname(st, me), title: `Simulator · ${r.gp} GP`, diff: st.diff,
+    drive({ mode: "practice", circuit: r.c, lenKm: r.len, car: t.car, col: t.col, num: (st.drv[me] || {}).num, look: carLook(st, t), boxI: st.teams.indexOf(t), driverName: dname(st, me), title: `Simulator · ${r.gp} GP`, diff: st.diff,
       onDone: res => { const st2 = S(); if (res && res.laps && res.laps.length) { st2.simPrep = st2.round; news(st2, `🎮 Sim work done for ${r.gp}: you'll start the weekend knowing the track better.`); save(); } render(); } });
   });
 
@@ -1599,12 +1722,18 @@
     const year = st.year;
     const recap = seasonRecap(st); // v49: your season in numbers (read before the calendar rolls over)
     endSeason(st); GP.autosave(true);
+    if (SER(st)) { const X = SER(st), ex = st.seasonDone, nm = o => o.to === "f1" ? ((D.seasons[2026].teams.find(t => t.id === o.team) || {}).n || o.team) : ((GP.Series.teams(o.to).find(t => t.id === o.team) || {}).n || o.team);
+      GP.modal(`<h2>🏆 ${year} ${X.name} season review</h2>${recap}<div class="card" style="margin:12px 0"><h3>Champion</h3><b style="font-size:18px">${esc(ex.champ || "")}</b><div class="muted">You finished <b>${U.ord(ex.pos)}</b> of ${ex.of}.</div></div>
+        <h3>Your offers for ${year + 1}</h3><div class="grid2" style="margin:8px 0 4px">${st.offers.map((o, i) => `<button class="opt" data-a="f1:joffer" data-i="${i}"><b>${o.to === "f1" ? "🏆 Formula 1" : o.to === st.series ? "🔁 " + X.short : "⬆️ " + GP.Series.get(o.to).name} · ${esc(nm(o))}</b><span>${esc(o.why)}</span></button>`).join("")}</div>
+        <div class="dim" style="font-size:12.5px">${X.up === "f1" ? "A top-3 finish in F2 gets you an F1 seat." : "A top-8 finish gets you into F2; top 3 gets you a front-running seat."} Hypercar, GT3, IndyCar and Formula E offers are coming in later updates.</div>`);
+      return; }
     GP.modal(`<h2>🏆 ${year} season review</h2>${recap}<div class="grid2" style="margin:12px 0"><div class="card"><h3>Drivers' champion</h3><b style="font-size:18px">${esc(st.history[st.history.length - 1].dn)}</b><div class="muted">${champ.pts} points</div></div>
       <div class="card"><h3>Constructors' champion</h3><b style="font-size:18px">${esc(st.history[st.history.length - 1].tn)}</b><div class="muted">${cons.pts} points</div></div></div>
       <p>You finished <b>${U.ord(mine)}</b> in the ${st.mode === "driver" ? "drivers'" : "constructors'"} championship.</p>
       ${st.mode === "team" && team(st, st.me.team).d.length < 2 ? `<p class="warn">You have ${team(st, st.me.team).d.length} driver${team(st, st.me.team).d.length === 1 ? "" : "s"} under contract. Sign drivers in the Driver market before the first race.</p>` : ""}
       <div class="row" style="justify-content:flex-end"><button class="btn pri" data-a="f1:newseason">On to ${st.year} ›</button></div>`);
   });
+  GP.on("f1:joffer", el => { const st = S(), o = st && st.offers && st.offers[+el.dataset.i]; if (!o || !SER(st)) return; const ns = takeOffer(st, o); GP.close(); page = "home"; GP.start("f1", ns); GP.toast(o.to === "f1" ? "Welcome to Formula 1!" : "Contract signed"); });
   // v49: season recap for your driver(s): wins, podiums, poles, points finishes, best result, average grid and finish,
   // places gained, retirements, and the teammate head-to-head. Read-only: built from the races already stored.
   function seasonRecap(st) {
@@ -1622,7 +1751,7 @@
   // ---------- new game wizard ----------
   let wz = null;
   function wizard() {
-    wz = { step: 0, mode: "driver", grid: "real", year: nowYear(), entries: [], teamPick: null, own: { n: "", col: "#7c3aed", eng: "" }, drv: { n: "", nat: "AU", num: 7 }, addYear: 2004, today: false }; // a new career starts at round 1 (jumping in at today's round is still offered)
+    wz = { step: 0, mode: "driver", series: null, grid: "real", year: nowYear(), entries: [], teamPick: null, own: { n: "", col: "#7c3aed", eng: "" }, drv: { n: "", nat: "AU", num: 7 }, addYear: 2004, today: false }; // a new career starts at round 1 (jumping in at today's round is still offered)
     drawWizard();
   }
   const ERAS = [["all", "All"], [2020, "2020s"], [2010, "2010s"], [2000, "2000s"], [1990, "1990s"], [1980, "1980s"], [1970, "1970s"], [1960, "1960s"], [1950, "1950s"], ["jr", "F2 / F3 juniors"]];
@@ -1685,7 +1814,18 @@
       h += `<h2>New F1 game</h2><p class="muted">Choose how you want to play.</p><div class="grid2" style="margin-top:12px">
         <button class="opt ${st.mode === "driver" ? "on" : ""}" data-a="f1w:mode" data-m="driver"><b>🪖 Driver career</b><span>Create your own driver, start as a rookie, race every weekend and chase a title. Teams make offers if you're fast.</span></button>
         <button class="opt ${st.mode === "team" ? "on" : ""}" data-a="f1w:mode" data-m="team"><b>🔧 Team principal</b><span>Run a real team or create your own. Budget, car upgrades, sponsors, signing drivers, race strategy.</span></button></div>
+        ${st.mode === "driver" && GP.Series ? `<h3 style="margin:18px 0 8px">Where does your career start?</h3><div class="grid3">
+          <button class="opt ${!st.series ? "on" : ""}" data-a="f1w:series" data-s=""><b>🏆 Formula 1</b><span>Straight into F1, like before.</span></button>
+          ${["f2", "f3", "hy", "gt"].filter(id => GP.Series.get(id)).map(id => { const X = GP.Series.get(id); return `<button class="opt ${st.series === id ? "on" : ""}" data-a="f1w:series" data-s="${id}"><b>${X.ic} ${X.name}</b><span>${esc(X.blurb)} ${X.up === "f1" ? "Win your way up to F1." : X.up === "f2" ? "Win your way up through F2 to F1." : X.up === "hy" ? "Win your way up to Hypercar." : "Fight for the World Endurance title."}</span></button>`; }).join("")}</div>` : ""}
         <div class="row" style="justify-content:flex-end;margin-top:18px"><button class="btn" data-a="gp:close">Cancel</button><button class="btn pri" data-a="f1w:next">Next ›</button></div>`;
+    } else if (st.series && st.mode === "driver") { // v56: a junior career: the real 2026 grid, create your driver and pick a seat
+      const X = GP.Series.get(st.series), ts = GP.Series.teams(X.id);
+      h += `<h2>${X.ic} ${X.name} ${X.year}: create your driver</h2><div class="row wrap" style="margin:12px 0"><div><div class="lbl">Name</div><input data-wz="dN" value="${esc(st.drv.n)}" placeholder="Your driver's name" maxlength="28"></div>
+          <div><div class="lbl">Nationality</div><select data-wz="dNat">${NATS.map(([c, n]) => `<option value="${c}" ${st.drv.nat === c ? "selected" : ""}>${U.flag(c)} ${n}</option>`).join("")}</select></div></div>
+        <h3 style="margin:16px 0 8px">Pick your team</h3><div class="team-pick">${ts.map((t, i) => `<button class="${st.drvTeam === i ? "on" : ""}" style="--c:${t.col}" data-a="f1w:dteam" data-i="${i}"><b>${esc(t.n)}</b><small>${t.drivers.map(d => esc((GP.Series.driver(d) || { n: d }).n)).join(" · ")}</small></button>`).join("")}</div>
+        <div class="muted" style="margin-top:8px;font-size:12.5px">${X.endurance ? `You take over the car from its crew. You start as a rookie at ${X.short} level.${X.up ? ` A strong season earns offers to move up to ${GP.Series.get(X.up).short}.` : ""}` : `You replace the team's lower-rated driver. You start as a rookie at ${X.short} level. A strong season earns offers to move up${X.up === "f1" ? " to F1" : " to F2"}.`}</div>
+        <div class="row" style="margin-top:16px;align-items:flex-start;gap:24px"><div><div class="lbl">Difficulty</div>${GP.diffPicker(st.diff, "f1w:diff", "f1")}</div></div>
+        <div class="row" style="justify-content:flex-end;margin-top:18px"><button class="btn" data-a="f1w:back">‹ Back</button><button class="btn pri" data-a="f1w:start">Start ›</button></div>`;
     } else if (st.step === 1) {
       h += `<h2>Pick your grid</h2><div class="grid2" style="margin:12px 0">
         <button class="opt ${st.grid === "real" ? "on" : ""}" data-a="f1w:grid" data-g="real"><b>📅 A real season</b><span>Any year from 1950 to ${nowYear()}: the real teams, drivers and calendar.</span></button>
@@ -1765,14 +1905,24 @@
   GP.on("f1w:seat", el => { wz.seat = +el.dataset.k; drawWizard(); });
   GP.on("f1w:lvl", el => { wz.lvl = +el.dataset.v; drawWizard(); });
   GP.on("f1w:grid", el => { wz.grid = el.dataset.g; drawWizard(); });
-  GP.on("f1w:next", () => { wz.step++; drawWizard(); });
-  GP.on("f1w:back", () => { wz.step--; drawWizard(); });
+  GP.on("f1w:next", () => { wz.step = wz.series && wz.mode === "driver" ? 2 : wz.step + 1; drawWizard(); });
+  GP.on("f1w:back", () => { wz.step = wz.series && wz.mode === "driver" ? 0 : wz.step - 1; drawWizard(); });
+  GP.on("f1w:series", el => { wz.series = el.dataset.s || null; wz.drvTeam = null; drawWizard(); });
   GP.on("f1w:add", el => { wz.entries.push({ year: wz.addYear, teamId: el.dataset.t }); drawWizard(); });
   GP.on("f1w:addall", () => { D.seasons[wz.addYear].teams.forEach(t => { if (wz.entries.length < 14 && !wz.entries.some(e => e.year === wz.addYear && e.teamId === t.id)) wz.entries.push({ year: wz.addYear, teamId: t.id }); }); drawWizard(); });
   GP.on("f1w:rm", el => { wz.entries.splice(+el.dataset.i, 1); drawWizard(); });
   GP.on("f1w:team", el => { wz.teamPick = el.dataset.i === "own" ? "own" : +el.dataset.i; if (wz.teamPick === "own" && !wz.own.eng) { const es = D.seasons[wz.grid === "real" ? wz.year : wz.entries[0].year].teams.map(t => t.eng).filter(Boolean); wz.own.eng = es[0] || ""; } drawWizard(); });
   GP.on("f1w:start", () => {
     const w = wz;
+    if (w.series && w.mode === "driver") { // v56: a junior career
+      if (!w.drv.n.trim()) { GP.toast("Give your driver a name"); return; }
+      const X = GP.Series.get(w.series), st = newSeriesState({ series: X.id, year: X.year, saveName: w.saveName || w.drv.n.trim() });
+      const me = rookie(st.year, X.start); me.n = w.drv.n.trim(); me.ab = surname(me.n).slice(0, 3).toUpperCase(); me.nat = w.drv.nat; me.age = X.id === "f3" ? 17 : 19; me.pot = 95; me.cons = 66; me.wet = 74; me.rookie = true; me.ser = X.id;
+      initAttrs(me, null, X.start); me.at.exp = X.id === "f3" ? 30 : 42; syncSk(me);
+      const ts = GP.Series.teams(X.id), pick = w.drvTeam != null ? ts[w.drvTeam] : U.pick(ts.slice(-4));
+      seatMe(st, me, pick.id, `🪖 ${me.n} starts a ${X.name} career with ${pick.n}!`);
+      st.diff = w.diff || "normal"; wz = null; GP.close(); page = "home"; GP.start("f1", st); return;
+    }
     const entries = w.grid === "real" ? D.seasons[w.year].teams.map(t => ({ year: w.year, teamId: t.id })) : w.entries;
     if (w.mode === "team" && w.teamPick == null) { GP.toast("Pick a team first"); return; }
     if (w.mode === "driver" && !w.drv.n.trim()) { GP.toast("Give your driver a name"); return; }
@@ -1810,9 +1960,9 @@
     open(st) { if (st) Object.values(st.drv).forEach(d => { if (!d.at) initAttrs(d, null); }); if (st && !Object.values(st.drv).some(d => d.jr)) addJuniors(st); page = "home"; sub = {}; render(); },
     meta(st) {
       const who = st.mode === "team" ? tname(st, st.me.team) : dname(st, st.me.driver);
-      return { name: st.name, sub: `F1 · ${st.mode === "team" ? "Team principal" : "Driver"} · ${who} · ${st.year} R${Math.min(st.round + 1, st.cal.length)}` };
+      return { name: st.name, sub: `${SER(st) ? SER(st).short : "F1"} · ${st.mode === "team" ? "Team principal" : "Driver"} · ${who} · ${st.year} R${Math.min(st.round + 1, st.cal.length)}` };
     }
   };
   // for testing in the browser console
-  GP._f1 = { newState, makeRace, qualify, simWhole, standings, endSeason, carScore, startRace, simLap, finishRace };
+  GP._f1 = { newState, makeRace, qualify, simWhole, standings, endSeason, carScore, startRace, simLap, finishRace, skipTo, prepRace, wk, newSeriesState, takeOffer, seriesOffers };
 })();

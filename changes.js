@@ -2,8 +2,35 @@
 // the version you last played (kept in your settings, so it works in the Mac app and on the website).
 // To add a version: put it at the top of the list and bump GP.VERSION (and VERSION in bugs.js).
 (() => {
-  GP.VERSION = "53";
+  GP.VERSION = "57";
   const CHANGES = [
+    { v: "57", items: [
+      "New: the World Endurance Championship! Hypercar and LMGT3 are in Free roam (pick them at the top of the Car panel) and in Driver career (New game › Driver career › where does your career start).",
+      "The real 2026 WEC entry list: 17 Hypercars (Toyota, Ferrari, Cadillac, BMW, Alpine, Peugeot, Aston Martin, Genesis) and 18 LMGT3 cars (McLaren, Ferrari, Aston Martin, BMW, Corvette, Mercedes, Ford, Lexus, Porsche), each with its real car number and driver crew.",
+      "Two new cars of our own design: a long-tail endurance prototype with a shark fin and full-width light bars, and a GT coupe with wide arches and a big rear wing. They're original shapes in team colours, not copies of the real cars. No DRS or F1 overtake mode; Hypercars keep their hybrid boost.",
+      "Multi-class racing: Hypercar races have a dozen GT3s as traffic to get past, and LMGT3 races have Hypercars coming through. The timing tower and your result show your class only, like WEC TV. GT3s lap about 10% slower than Hypercars.",
+      "WEC career: practice, qualifying and a long race each weekend, with the real event names (6 Hours of Imola, Lone Star Le Mans, Qatar 1812 km, 8 Hours of Bahrain…) and points: 25-18-15… plus 1 for pole, and 1.5x points at Bahrain. A good LMGT3 season gets Hypercar offers, and a strong F2 season can bring a Hypercar factory offer as well as F1.",
+      "Not in yet: Le Mans and Fuji. We don't have a free-to-use map of those two circuits yet, so those rounds are left out of the calendar for now. They'll be added when we do.",
+    ] },
+    { v: "56", items: [
+      "New: start your driver career in Formula 3 or Formula 2! New game › Driver career › choose where your career starts. Create your driver and pick a seat on the real 2026 grid.",
+      "Real 2026 calendars: 9 rounds of F3, 14 of F2. Every weekend has practice, qualifying, a sprint race (the top 10 from qualifying reversed) and a feature race, with the real points: 25-18-15… in the feature, 10-8-6… in the sprint, plus 2 for pole and 1 for fastest lap.",
+      "You drive the F3 or F2 car. F3 races have no pit stops; F2 feature races have one.",
+      "Move up the ladder: finish top 8 in F3 for an F2 seat (top 3 for a front-running one). Finish top 3 in F2 for an F1 seat, then your F1 career carries on with your driver.",
+      "Your junior seasons and titles stay on your career page, even in F1. F2/F3 milestones are their own, so your first Grand Prix win is still to come.",
+    ] },
+    { v: "55", items: [
+      "New: Formula 2 and Formula 3! In Free roam, pick F1, F2 or F3 at the top of the Car panel. The real 2026 F2 and F3 drivers and teams are all there.",
+      "F2 and F3 have their own cars: F3 is the smaller car with the high nose and shark fin, F2 is shaped like a mini 2022 F1 car. Both have the halo.",
+      "They drive like the real thing: F2 laps are about 9% slower than F1, F3 about 18% slower, with DRS and no battery boost.",
+      "This is phase 1 of the new series. Next: an F3 and F2 career ladder up to F1, then Hypercar, GT3, IndyCar and Formula E.",
+      "Formula Corsaro is on computers only for now: phones and iPads show a message instead of the game. Saves and accounts are safe.",
+    ] },
+    { v: "54", items: [
+      "Fixed (bug report): at Monaco the main grandstand was built across the road at the last corner, so you drove into a giant blue wall. Main grandstands now have to fit beside the track (also tidier at Zandvoort and Shanghai).",
+      "Fixed (bug report): at Monaco on Ultra, if your car faced the hillside (after a spin, or stopped on the formation lap) the camera climbed onto the hill and you couldn't see your car. The camera now comes in closer instead, like the racing games.",
+      "Steep hillsides and banks are now rock and scrub instead of plain pavement or lawn.",
+    ] },
     { v: "53", items: [
       "Crashes are a real hazard now. Sometimes a crashed car is left stranded ON the track, often just after a corner. You'll get double yellows but won't see it until you're there. Hit it and it hurts.",
       "Marshals run out in orange overalls, push the crashed car off the track, and a crane lifts it over the barrier. AI drivers steer round wrecks.",
@@ -198,7 +225,7 @@
   GP.CHANGES = CHANGES;
   const num = v => +String(v || 0).replace(/[^\d.]/g, "") || 0;
   function card(since) {
-    const list = CHANGES.filter(c => since == null || num(c.v) > num(since)).slice(0, 3);
+    const list = CHANGES.filter(c => since == null || num(c.v) > num(since)).slice(0, 6); // v57: up to 6 updates, so someone who skipped a few sees everything they missed (the card scrolls)
     if (!list.length) return null;
     return `<div class="wn"><div class="wn-h"><span class="wn-tag">NEW</span><h2>Formula Corsaro v${GP.VERSION}</h2></div>
       ${list.map((c, i) => `<div class="wn-v">${list.length > 1 ? `<b>v${c.v}${i === 0 ? " · this update" : ""}</b>` : ""}<ul>${c.items.map(x => `<li>${GP.U.esc(x)}</li>`).join("")}</ul></div>`).join("")}

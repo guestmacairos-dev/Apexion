@@ -369,6 +369,16 @@ const GP = (() => {
     if (bridge()) return;
     try { Object.keys(localStorage).forEach(k => { if (!/^gp-save-/.test(k)) return; const v = localStorage.getItem(k); if (v && v.charCodeAt(0) !== 2 && v.length > 20000) { const z = LZ.pack(v); if (LZ.unpack(z) === v) localStorage.setItem(k, z); } }); } catch (e) { console.warn("[saves]", e); }
   }
-  function boot() { try { squeeze(); repairIndex(); } catch (e) { } applyMotion(); renderHome(); }
+  // v55: phones and tablets are switched off for now (the game is built for a computer with a keyboard or controller).
+  // Saves stay safe. Opening the site once with ?mobile=1 on a device turns it back on there (?mobile=0 turns it off again).
+  function mobileBlocked() {
+    try { const q = new URLSearchParams(location.search).get("mobile"); if (q === "1") localStorage.setItem("corsaro-mobile-ok", "1"); if (q === "0") localStorage.removeItem("corsaro-mobile-ok"); if (localStorage.getItem("corsaro-mobile-ok") === "1") return false; } catch (e) { }
+    const ua = navigator.userAgent || "", ipadOS = /Macintosh/.test(ua) && navigator.maxTouchPoints > 1;
+    return /iPhone|iPad|iPod|Android|Mobile/i.test(ua) || ipadOS;
+  }
+  function boot() {
+    if (mobileBlocked()) { document.body.innerHTML = `<div id="mobileBlock" style="min-height:100vh;display:flex;align-items:center;justify-content:center;padding:24px;text-align:center;background:#0b0d12;color:#e5e7eb;font-family:system-ui,sans-serif"><div style="max-width:420px"><div style="font-size:44px">🖥️</div><h1 style="font-size:22px;margin:12px 0 8px">Formula Corsaro is on computers only for now</h1><p style="color:#9ca3af;line-height:1.5;margin:0">Open it on a Mac or PC with a keyboard or a controller. Your saves and your account are safe and will be there when you sign in.</p></div></div>`; return; }
+    try { squeeze(); repairIndex(); } catch (e) { } applyMotion(); renderHome();
+  }
   return { vol, reduceMotion, backupData, restoreData, repairIndex, LZ, setSettings: o => { settings = Object.assign({ breakMin: 20 }, o || {}); }, ic, U, Store, _loaded, flush, autosave, start, home, shell, modal, close, toast, on, games, boot, get cur() { return cur; }, get busy() { return mouseIsDown; }, settings: () => settings, saveSettings, bridge, renderHome, DIFF, diffPicker };
 })();
