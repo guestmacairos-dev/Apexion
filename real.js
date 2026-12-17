@@ -658,7 +658,67 @@
     hypercar: { wf: [1.5, .8, .36, .31], wr: [-1.55, .8, .36, .36], eye: [.1, .98], tc: [-.2, 1.25], sw: [.5, .78, .5], helmetAt: [-.05, .88] },
     gt3: { wf: [1.4, .82, .35, .3], wr: [-1.3, .82, .36, .33], eye: [-.3, 1.08], tc: [-.6, 1.45], sw: [.12, .88, .5], helmetAt: [-.45, 1.0] }
   };
+  // v58: F2 and F3 built from the licensed 2026 F1 body (Nimaxo's model), scaled to each car's real size, with their own details.
+  // Real sizes: F2 2024 about 5.2 m long, F3 2025 about 4.97 m and a little narrower and lower; the F3 car has a shark fin.
+  // the F1 body without its 2026 rear wing (every triangle up in the wing's box), for the junior cars' own wing
+  function clipWing(geo) {
+    const P = geo.attributes.position.array, I = geo.index.array, keep = [];
+    const inWing = i => P[i * 3] < -1.93 && P[i * 3 + 1] > .56 && Math.abs(P[i * 3 + 2]) < .72;
+    for (let t = 0; t < I.length; t += 3) if (!(inWing(I[t]) && inWing(I[t + 1]) && inWing(I[t + 2]))) keep.push(I[t], I[t + 1], I[t + 2]);
+    const g = new THREE.BufferGeometry(); for (const k in geo.attributes) g.setAttribute(k, geo.attributes[k]);
+    g.setIndex(new THREE.BufferAttribute(new (I.constructor)(keep), 1)); g.boundingBox = geo.boundingBox; g.boundingSphere = geo.boundingSphere; return g;
+  }
+  // a wing element swept across the car: straight in the middle, its ends curling down into the endplates like the 2022-on cars (F2 2024 / F3 2025)
+  function curlWing(chord, thick, half, curl, camber) {
+    const sec = [], N = 10; for (let i = 0; i <= N; i++) { const t = i / N, x = -t * chord, c = Math.sin(Math.PI * t) * camber * chord, th = thick * (1.0 - t * .75) * (.4 + .6 * Math.sin(Math.PI * Math.min(1, t * 1.6 + .08))); sec.push([x, c + th]); }
+    for (let i = N; i >= 0; i--) { const t = i / N, x = -t * chord, c = Math.sin(Math.PI * t) * camber * chord, th = thick * (1.0 - t * .75) * .35; sec.push([x, c - th]); }
+    const path = [], straight = half - curl; for (let i = 0; i <= 12; i++) { const z = -straight + 2 * straight * i / 12; path.push([z, 0, 0, 1]); }
+    for (let side of [1, -1]) for (let i = 1; i <= 10; i++) { const f = i / 10 * Math.PI / 2, z = side * (straight + curl * Math.sin(f)), y = -curl * (1 - Math.cos(f)); const p = [z, y, side * Math.sin(f), Math.cos(f)]; if (side > 0) path.push(p); else path.unshift(p); }
+    const pos = [], idx = [], M = sec.length;
+    path.forEach(([z, y, nz, ny]) => sec.forEach(([x, h]) => pos.push(x, y + ny * h, z + nz * h)));
+    for (let j = 0; j < path.length - 1; j++) for (let i = 0; i < M; i++) { const a = j * M + i, b = j * M + (i + 1) % M, c2 = a + M, d = b + M; idx.push(a, c2, b, b, c2, d); }
+    const g = new THREE.BufferGeometry(); g.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3)); g.setIndex(idx); g.computeVertexNormals(); return g;
+  }
+  function juniorCar26(jr, col, o, C) {
+    const g = f1Car26(col, o, C), u = g.userData, K = jr === "f2" ? [.93, 1, 1, 1] : [.87, .97, .95, .94];
+    u.body.scale.set(K[0], K[1], K[2]);
+    // v59: the real cars' rear wing (from photos of the F2 2024 car): a tall two-element wing on one central swan-neck pylon, the elements curling
+    // down at their ends into big rounded endplates, with a DRS flap on top. The 2026 F1 wing comes off.
+    const cw = C.jrClip || (C.jrClip = { body: clipWing(C.body), lo: C.lo ? clipWing(C.lo) : null });
+    u.lod ? (u.lod.hi.geometry = cw.body, cw.lo && (u.lod.lo.geometry = cw.lo)) : (u.body.children[0].geometry = cw.body);
+    u.flap.visible = false;
+    const T = carTemplate(), Ph = c => new THREE.MeshPhysicalMaterial({ color: c, roughness: .26, metalness: .15, clearcoat: 1, clearcoatRoughness: .05, envMapIntensity: 1.1, side: THREE.DoubleSide });
+    const paint = Ph(col), carb = T.mats.carbon, H = jr === "f2" ? 1 : .96;
+    const add = (geo, m, par, x, y, z) => { const me = new THREE.Mesh(geo, m); me.castShadow = true; me.position.set(x || 0, y || 0, z || 0); (par || u.rw).add(me); return me; };
+    add(curlWing(.36, .028, .66, .2, .05), carb, null, -2.06, .86 * H, 0);                        // main plane (carbon), curling into the endplates
+    const flap = new THREE.Group(); flap.position.set(-2.2, 1.0 * H, 0); flap.rotation.z = 0; u.rw.add(flap);
+    const fm = add(curlWing(.24, .02, .66, .32, .04), paint, flap, 0, 0, 0); fm.rotation.z = -.38;   // DRS flap on top, steep, in the team colour
+    [1, -1].forEach(sd => { const sh = new THREE.Shape(); sh.moveTo(-2.0, .5 * H); sh.lineTo(-2.0, .7 * H); sh.quadraticCurveTo(-2.04, .98 * H, -2.24, 1.04 * H); sh.lineTo(-2.5, 1.03 * H); sh.quadraticCurveTo(-2.54, .8 * H, -2.42, .5 * H); sh.lineTo(-2.0, .5 * H);
+      const eg = new THREE.ExtrudeGeometry(sh, { depth: .016, bevelEnabled: false }); eg.translate(0, 0, -.008); add(eg, paint, null, 0, 0, sd * .655); });
+    // the single central pylon from the gearbox up to the main plane
+    const ps = new THREE.Shape(); ps.moveTo(-1.95, .42); ps.lineTo(-2.0, .62); ps.quadraticCurveTo(-2.12, .84 * H, -2.24, .86 * H); ps.lineTo(-2.3, .84 * H); ps.quadraticCurveTo(-2.12, .7, -2.08, .42); ps.lineTo(-1.95, .42);
+    const pg = new THREE.ExtrudeGeometry(ps, { depth: .03, bevelEnabled: false }); pg.translate(0, 0, -.015); add(pg, carb);
+    u.flap = flap; u.jrFlapBase = 0;
+    // open-spoke wheels like the real cars (no 2026-style covers)
+    const rimM = cache.jrRim || (cache.jrRim = new THREE.MeshStandardMaterial({ color: 0xb8bcc4, roughness: .3, metalness: .9 })); // silver forged rims, like the photos
+    // a 10-spoke forged rim (outer ring, spokes, centre-lock hub), shared by every junior car
+    const spokes = cache.jrSpokes || (cache.jrSpokes = (() => { const L = [new THREE.TorusGeometry(.222, .02, 6, 40), new THREE.CylinderGeometry(.055, .065, .05, 16).rotateX(Math.PI / 2)];
+      for (let i = 0; i < 10; i++) { const a = i / 10 * Math.PI * 2, b = new THREE.BoxGeometry(.17, .028, .022); b.translate(.135, 0, 0); b.rotateZ(a); L.push(b); }
+      return merge(L); })());
+    u.wheels.forEach(w => w.spin.children.slice().forEach(m => { if (m.geometry && m.geometry.type === "CircleGeometry") m.visible = false;
+      if (m.geometry === T.rim) { m.visible = false; const sp = new THREE.Mesh(spokes, rimM); sp.position.z = m.position.z + Math.sign(m.position.z) * .02; sp.castShadow = true; w.spin.add(sp);
+        const dk = new THREE.Mesh(cache.jrDisc || (cache.jrDisc = new THREE.CircleGeometry(.21, 24)), T.mats.black || T.mats.tyre); dk.position.z = m.position.z - Math.sign(m.position.z) * .03; dk.rotation.y = m.position.z > 0 ? 0 : Math.PI; w.spin.add(dk); } }));
+    u.wheels.forEach(w => { w.hub.position.x *= K[0]; w.hub.position.z *= K[2]; w.spin.scale.setScalar(K[3]); w.hub.position.y = .36 * K[3]; });
+    g.children.forEach(c => { if (c.geometry && c.geometry.type === "PlaneGeometry") c.scale.x = K[0]; });
+    if (jr === "f3") { // the shark fin along the engine cover, in the car's paint
+      const sh = new THREE.Shape(); sh.moveTo(-.28, 1.17); sh.lineTo(-2.1, 1.06); sh.lineTo(-2.17, .8); sh.lineTo(-1.5, .86); sh.lineTo(-.6, 1.02); sh.lineTo(-.28, 1.17);
+      const fg = new THREE.ExtrudeGeometry(sh, { depth: .026, bevelEnabled: false }); fg.translate(0, 0, -.013);
+      const fin = new THREE.Mesh(fg, new THREE.MeshPhysicalMaterial({ color: col, roughness: .26, metalness: .15, clearcoat: 1, clearcoatRoughness: .05, envMapIntensity: 1.1, side: THREE.DoubleSide })); fin.castShadow = true; u.body.add(fin); }
+    u.eye = [u.eye[0] * K[0], u.eye[1] * K[1]]; u.swPos = [u.swPos[0] * K[0], u.swPos[1] * K[1], u.swPos[2] * K[2]]; u.era = jr; u.jr26 = jr;
+    return g;
+  }
   R.f1CarEra = (style, col, o = {}) => {
+    if ((style === "f2" || style === "f3") && !o.classic) { const C = car26(); if (C) return juniorCar26(style, col, o, C); }
     const jr = style === "f2" || style === "f3" ? style : null; if (jr === "f3") { style = "v10"; o = Object.assign({}, o, { year: 2016 }); } // the F3 car shares the 2010s body plan
     const closed = style === "hypercar" || style === "gt3", E = ERA[jr || style] || ERA.v10, y = o.year || 0, g = new THREE.Group(), body = new THREE.Group(); g.add(body);
     const acc = o.accent || (lum(col) > .55 ? "#16181d" : "#f2f4f8"), Ph = (c, r) => new THREE.MeshPhysicalMaterial({ color: c, roughness: r == null ? .3 : r, metalness: .15, clearcoat: 1, clearcoatRoughness: .06, envMapIntensity: .85 });

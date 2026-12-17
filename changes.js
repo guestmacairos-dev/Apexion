@@ -2,8 +2,17 @@
 // the version you last played (kept in your settings, so it works in the Mac app and on the website).
 // To add a version: put it at the top of the list and bump GP.VERSION (and VERSION in bugs.js).
 (() => {
-  GP.VERSION = "57";
+  GP.VERSION = "59";
   const CHANGES = [
+    { v: "59", items: [
+      "F2 and F3 cars now match photos of the real F2 car better: a tall rear wing whose flaps curve down into big rounded endplates, on a single central pylon, with the DRS flap on top.",
+      "F2 and F3 wheels are silver 10-spoke rims like the real cars, instead of the F1 wheel covers.",
+      "The F3 shark fin is now in the car's main colour.",
+    ] },
+    { v: "58", items: [
+      "Better-looking F2 and F3 cars: they're now built from the same detailed model as the F1 car, sized to the real cars (the F2 about 5.2 m long, the F3 shorter, narrower and lower) instead of the simple shapes they had before.",
+      "The F3 car has its shark fin along the engine cover, in the team's second colour.",
+    ] },
     { v: "57", items: [
       "New: the World Endurance Championship! Hypercar and LMGT3 are in Free roam (pick them at the top of the Car panel) and in Driver career (New game › Driver career › where does your career start).",
       "The real 2026 WEC entry list: 17 Hypercars (Toyota, Ferrari, Cadillac, BMW, Alpine, Peugeot, Aston Martin, Genesis) and 18 LMGT3 cars (McLaren, Ferrari, Aston Martin, BMW, Corvette, Mercedes, Ford, Lexus, Porsche), each with its real car number and driver crew.",

@@ -2287,7 +2287,7 @@
   const Y_UP = new THREE.Vector3(0, 1, 0), TMPV = new THREE.Vector3();
   function poseReal(m, x, y, h, v, steer, slm, spin, tyreC, clock, wet) {
     m.position.set(x, 0, y); m.rotation.y = -h;
-    const u = m.userData; u.flap.rotation.z = u.c26 ? (slm ? -.45 : 0) : slm ? -.05 : -.55; // the 2026 model's flap is drawn closed
+    const u = m.userData; u.flap.rotation.z = u.jr26 ? (slm ? .3 : 0) : u.c26 ? (slm ? -.45 : 0) : slm ? -.05 : -.55; // v59: F2/F3 wing's flap flattens to open // the 2026 model's flap is drawn closed
     u.wheels.forEach(w => { w.spin.rotation.z = -(spin || 0); if (w.f) w.hub.rotation.y = -steer; }); // steer: the front wheels' angle (rad)
     u.wheels.forEach(w => { if (!w.rod) return; const a = -steer, H = w.hub.position, lx = .2, lz = -w.out * (w.w + .1), ox = H.x + lx * Math.cos(a) + lz * Math.sin(a), oz = H.z - lx * Math.sin(a) + lz * Math.cos(a); // v53: track rod
       const ix = H.x + .2, iz = w.out * .24 + (oz - (H.z + lz)), iy = .37, oy = H.y - .03, dx = ox - ix, dy = oy - iy, dz = oz - iz, L = Math.hypot(dx, dy, dz) || 1, r = w.rod;
