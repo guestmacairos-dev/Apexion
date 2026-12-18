@@ -450,7 +450,7 @@
   // ---------- damage ----------
   // Parts take damage separately, like the F1 games: each front-wing half, the rear wing, the floor, each corner's
   // suspension, and punctures. Where the hit lands decides what breaks; how hard decides how much.
-  const DMG0 = () => ({ fwL: 0, fwR: 0, rw: 0, floor: 0, susp: [0, 0, 0, 0], punct: -1, fw: 0, lost: { fwL: 0, fwR: 0, rw: 0 } });
+  const DMG0 = () => ({ fwL: 0, fwR: 0, rw: 0, floor: 0, susp: [0, 0, 0, 0], punct: -1, fw: 0, wheelOff: -1, lost: { fwL: 0, fwR: 0, rw: 0 } }); // v60: wheelOff = a wheel torn off (still on its tether)
   const dmgScale = G => !G.cfg || G.cfg.damage === "off" ? 0 : G.cfg.damage === "reduced" ? .4 : 1;
   function hurt(G, part, x) {
     const k = dmgScale(G); if (!k || x <= 0) return; const D = G.dmg, add = x * k;
@@ -477,13 +477,24 @@
     else if (before.rw < .3 && D.rw >= .3) radio(G, `Rear wing's damaged. You'll be loose on the rear. Box? Press P.`, 5);
     else if (Math.max(...before.susp) < .3 && Math.max(...D.susp) >= .3) radio(G, `Suspension damage. The car will pull; we can't fix that in the pits.`, 5);
   }
+  // v60: a corner hits the wall hard enough and the wheel is torn off. Like real cars (and F1 25) it stays tied on by its tether, flailing.
+  // Full damage: from about 105 km/h into the wall on a corner; reduced: only in the big crashes that end your race anyway.
+  function loseWheel(G, fwd, lat, vn) {
+    const D = G.dmg; if (!dmgScale(G) || D.wheelOff >= 0 || G.noWheelOff) return;
+    if (vn < (G.cfg.damage === "full" ? 29 : 42) || Math.abs(fwd) > .92) return; // straight-on hits take the wing, not a wheel
+    const L = lat >= 0, f = fwd >= 0, i = (L ? 0 : 1) + (f ? 0 : 2);
+    if (Math.random() > (G.cfg.damage === "full" ? .75 : .5)) return;
+    D.wheelOff = i; D.susp[i] = 1; G.wheelOffT = G.clock;
+    radio(G, `We've lost the ${["front left", "front right", "rear left", "rear right"][i]} wheel. Stop the car.`, 5); flash(G, "💥 Wheel's off!", "bad", 2.5);
+  }
   // what the damage does to the car: grip at each end, pull to one side, top speed
   function dmgEffects(G) {
     const D = G.dmg, P = D.punct;
     const fF = (1 - D.fw * .12 - (D.fwL + D.fwR) * .08) * (1 - (D.susp[0] + D.susp[1]) * .16) * (P === 0 || P === 1 ? .5 : 1);
     const fR = (1 - D.rw * .32) * (1 - (D.susp[2] + D.susp[3]) * .16) * (P === 2 || P === 3 ? .45 : 1);
     const pull = (D.fwR - D.fwL) * .7 + (D.susp[1] + D.susp[3] - D.susp[0] - D.susp[2]) * .9 + (P === 0 || P === 2 ? -1.4 : P === 1 || P === 3 ? 1.4 : 0);
-    return { fF, fR, all: 1 - D.floor * .14, pull, vmax: (P >= 0 ? .55 : 1) * (1 + D.rw * .015) * (Math.max(...D.susp) >= 1 ? .45 : 1) };
+    const W = D.wheelOff; // three wheels: that end has little grip, the car drags to that side, and it barely goes
+    return { fF: fF * (W === 0 || W === 1 ? .35 : 1), fR: fR * (W === 2 || W === 3 ? .3 : 1), all: 1 - D.floor * .14, pull: pull + (W === 0 || W === 2 ? -2.6 : W >= 0 ? 2.6 : 0), vmax: (P >= 0 ? .55 : 1) * (1 + D.rw * .015) * (Math.max(...D.susp) >= 1 ? .45 : 1) * (W >= 0 ? .3 : 1) };
   }
 
   // ---------- physics (your car) ----------
@@ -642,7 +653,7 @@
         let dh = p.ang - c.h; while (dh > Math.PI) dh -= 2 * Math.PI; while (dh < -Math.PI) dh += 2 * Math.PI; if (Math.abs(dh) > Math.PI / 2) dh += dh > 0 ? -Math.PI : Math.PI;
         if (fwd > .25) c.h += dh * .35;
         if (dmgScale(G) && vn > (G.cfg.damage === "full" ? 30 : 42)) G.bigCrash = true;
-        if (vn > 5) { flash(G, "💥 Into the barrier!"); G.shake = Math.min(.8, .2 + vn * .03); G.hit = { t: G.clock, k: Math.min(1, vn / 30) }; impact(G, fwd, lat, vn); }
+        if (vn > 5) { flash(G, "💥 Into the barrier!"); G.shake = Math.min(.8, .2 + vn * .03); G.hit = { t: G.clock, k: Math.min(1, vn / 30) }; impact(G, fwd, lat, vn); loseWheel(G, fwd, lat, vn); }
       }
     }
     // distance along the track (laps, positions, lap timing)
@@ -1641,6 +1652,7 @@
     if (!V.skipAI) G.ai.forEach((a, i) => {
       const m = V.rivals[i]; let dh = a.h - (a.hPrev == null ? a.h : a.hPrev); while (dh > Math.PI) dh -= 2 * Math.PI; while (dh < -Math.PI) dh += 2 * Math.PI; a.hPrev = a.h;
       a.wAng = (a.wAng || 0) + (U.clamp(dh / dtF * CAR.L / Math.max(a.v, 4), -.4, .4) - (a.wAng || 0)) * .3;
+      if (a.wheelOff >= 0 && m.userData.wheels && !m.userData.wOff) wreckWheel(V, m, a.wheelOff);
       pose(m, a.x, a.y, a.h, a.v, V.P ? a.wAng : 0, a.slm, a.spin, a.ty.c, G.clock, G.wet); elevCar(m, a.dist, a.x, a.y, a.h, !!a.pit); if (a.wreck && a.wreck.lift) m.position.y += a.wreck.lift; m.visible = !a.hide && Math.hypot(a.x - c.x, a.y - c.y) < 700; if (m.visible && m.userData.lod) lodSet(m, camera); if (V.P) aiWing(V, G, a, m);
       if (V.P) { const ub = m.userData.body, acc = (a.v - (a.vPrev == null ? a.v : a.vPrev)) / dtF; a.vPrev = a.v; ub.rotation.z += (U.clamp(acc * .00085, -.04, .022) - ub.rotation.z) * .15; ub.rotation.x += (U.clamp(-a.v * a.wAng / CAR.L * a.v * .00055, -.03, .03) - ub.rotation.x) * .15; ub.position.y = -.014 * Math.min(1, (a.v / 85) ** 2); }
     });
@@ -2194,11 +2206,13 @@
     const kerbSide = c.kerb ? Math.sign(c.lane || 1) : 0;
     u.wheels.forEach((w, i) => { const left = i % 2 === 0, on = kerbSide && ((kerbSide > 0) === left);
       S.kb[i] += ((on ? (Math.random() * .045) : 0) - S.kb[i]) * Math.min(1, dt * 30);
-      const sus = G.dmg.susp[i], flat = G.dmg.punct === i;
+      if (w.off) return; const sus = G.dmg.susp[i], flat = G.dmg.punct === i;
       w.hub.position.y = .36 + S.kb[i] - (flat ? .07 : 0) - sus * .04; w.hub.rotation.x = (left ? 1 : -1) * sus * .22 + (flat ? Math.sin(G.clock * 40) * .03 : 0);
       w.hub.scale.y = flat ? .84 : 1; });
     const kb = (S.kb[0] + S.kb[1] + S.kb[2] + S.kb[3]) / 4;
-    u.body.position.y = S.h + kb * .6; u.body.rotation.z = S.p; u.body.rotation.x = S.r + (S.kb[0] + S.kb[2] - S.kb[1] - S.kb[3]) * .25;
+    const W = G.dmg.wheelOff, wl = W < 0 ? 0 : W % 2 === 0 ? 1 : -1, wf = W < 0 ? 0 : W < 2 ? 1 : -1; // v60: the corner with no wheel sits on the ground
+    u.body.position.y = S.h + kb * .6 - (W >= 0 ? .07 : 0); u.body.rotation.z = S.p - wf * .045; u.body.rotation.x = S.r + (S.kb[0] + S.kb[2] - S.kb[1] - S.kb[3]) * .25 + wl * .07;
+    tetherStep(V, G, dt);
   }
   // v49: rival cars get the same sprung body as yours (dive under braking, squat on the power, roll in corners), driven by
   // how they actually brake, accelerate and turn. Only cars within 160 m, so it costs almost nothing.
@@ -2208,7 +2222,7 @@
       const R = a._sp || (a._sp = { v: a.v, h: a.h, p: 0, r: 0 }); let dh = a.h - R.h; while (dh > Math.PI) dh -= 2 * Math.PI; while (dh < -Math.PI) dh += 2 * Math.PI;
       const ax = U.clamp((a.v - R.v) / dt, -60, 30), ay = U.clamp(a.v * dh / dt, -60, 60); R.v = a.v; R.h = a.h;
       const k = Math.min(1, dt * 8); R.p += (U.clamp(ax * .00085, -.04, .022) - R.p) * k; R.r += (U.clamp(-ay * .00055, -.03, .03) - R.r) * k;
-      u.body.rotation.z = R.p; u.body.rotation.x = R.r; u.body.position.y = -.014 * Math.min(1, (a.v / 85) ** 2); });
+      u.body.rotation.z = R.p; u.body.rotation.x = R.r + (u.wTilt || 0); u.body.position.y = -.014 * Math.min(1, (a.v / 85) ** 2) - (u.wOff ? .06 : 0); });
   }
   // parts that break off become debris: they fly, bounce, slide and stay on the track
   function detach(V, G, obj) {
@@ -2243,14 +2257,51 @@
     u.fw.forEach(F => {
       const key = F.side > 0 ? "fwL" : "fwR", d = D[key];
       F.grp.rotation.x = F.side * Math.min(d, .7) * .09;
+      if (F.end.parent === F.grp) { const h = U.clamp((d - .08) * 1.15, 0, .44); F.end.rotation.set(F.side * h, (F.side * h) * .25, -h * .35); } // v60: bent, then hanging off
       if (d >= .45 && !(L[key] >= 1)) { save(F.end); detach(V, G, F.end); L[key] = 1; }
       if (full && d >= .85 && !(L[key] >= 2)) { save(F.main); detach(V, G, F.main); L[key] = 2; }
-      if (d === 0 && F.end.parent !== F.grp) { F.end = restore(F.end); }
+      if (d === 0 && F.end.parent !== F.grp) { F.end = restore(F.end); F.end.rotation.set(0, 0, 0); }
       if (d === 0 && F.main.parent !== F.grp) { F.main = restore(F.main); }
     });
     u.rw.rotation.z = Math.min(D.rw, .8) * .1;
+    tetherSync(V, G, u);
     if (full && D.rw >= .9 && !L.rw) { save(u.rw); detach(V, G, u.rw); L.rw = 1; }
     if (D.rw === 0 && u.rw.parent !== u.body) { const n = restore(u.rw); u.rw = n; u.flap = n.children.find(x => x.isGroup) || u.flap; }
+  }
+  // v60: the torn-off wheel on its tether. The hub leaves the car and swings on a ~0.8 m cable from its corner: gravity, the ground, being
+  // dragged along. Repairs (garage, restart, rewind) put it back.
+  function tetherSync(V, G, u) {
+    const i = G.dmg.wheelOff, T = V.tether;
+    if (i >= 0 && !T) {
+      const w = u.wheels[i]; if (!w) return; const home = { parent: w.hub.parent, pos: w.hub.position.clone(), rot: w.hub.rotation.clone() };
+      w.off = true; if (w.rod) w.rod.visible = false; w.hub.updateWorldMatrix(true, false); const p = new THREE.Vector3(); w.hub.getWorldPosition(p); V.scene.attach(w.hub);
+      const c = G.car, sd = i % 2 === 0 ? 1 : -1, vx = Math.cos(c.h) * c.v, vz = Math.sin(c.h) * c.v, ox = Math.sin(c.h) * sd, oz = -Math.cos(c.h) * sd;
+      const rope = new THREE.Mesh(V.ropeG || (V.ropeG = new THREE.CylinderGeometry(.014, .014, 1, 6)), V.ropeM || (V.ropeM = new THREE.MeshStandardMaterial({ color: 0x15171a, roughness: .6 }))); rope.castShadow = true; V.scene.add(rope);
+      V.tether = { w, i, home, p, v: new THREE.Vector3(vx * .8 - ox * 3, 2.5, vz * .8 - oz * 3), wr: new THREE.Vector3(Math.random() * 8 - 4, Math.random() * 8 - 4, Math.random() * 8 - 4), rope, A: new THREE.Vector3(home.pos.x * .8, .3, home.pos.z * .55) };
+      shards(V, G, .6);
+    } else if (i < 0 && T) {
+      const w = T.w; T.home.parent.add(w.hub); w.hub.position.copy(T.home.pos); w.hub.rotation.copy(T.home.rot); w.off = false; if (w.rod) w.rod.visible = true;
+      V.scene.remove(T.rope); V.tether = null;
+    }
+  }
+  // a wrecked rival's torn-off wheel: lying on the ground beside its corner, still tied on (it goes with the car when the crane lifts it)
+  function wreckWheel(V, m, i) {
+    const u = m.userData, w = u.wheels[i]; u.wOff = true; if (!w || !w.hub || !u.body) return; /* the simple low-detail cars just skip it */ w.off = true; if (w.rod) w.rod.visible = false;
+    const sd = i % 2 === 0 ? 1 : -1, f = i < 2 ? 1 : -1, P0 = w.hub.position.clone();
+    w.hub.position.set(P0.x + f * (.3 + Math.random() * .5), .1, P0.z + sd * (.55 + Math.random() * .25)); w.hub.rotation.set(sd * (1.25 + Math.random() * .3), Math.random() * .8 - .4, Math.random() * .4 - .2);
+    const A = new THREE.Vector3(P0.x * .8, .3, P0.z * .55), e = w.hub.position.clone().sub(A), l = e.length();
+    const rope = new THREE.Mesh(V.ropeG || (V.ropeG = new THREE.CylinderGeometry(.014, .014, 1, 6)), V.ropeM || (V.ropeM = new THREE.MeshStandardMaterial({ color: 0x15171a, roughness: .6 })));
+    rope.position.copy(A).addScaledVector(e, .5); rope.scale.set(1, l, 1); rope.quaternion.setFromUnitVectors(Y_UP, e.divideScalar(l)); m.add(rope);
+    u.wTilt = sd * .06; u.body.rotation.x += u.wTilt; u.body.position.y -= .06;
+  }
+  function tetherStep(V, G, dt) {
+    const T = V.tether; if (!T || !(dt > 0)) return; const m = V.car, hub = T.w.hub, R = .33, Lmax = .8;
+    m.updateWorldMatrix(true, false); const A = T.A.clone().applyMatrix4(m.matrixWorld);
+    T.v.y -= 9.8 * dt; T.p.addScaledVector(T.v, dt);
+    const gy = (V.Y ? V.Y(T.p.x, T.p.z) : 0) + R; if (T.p.y < gy) { T.p.y = gy; if (T.v.y < 0) T.v.y *= -.3; const f = Math.max(0, 1 - 2.5 * dt); T.v.x *= f; T.v.z *= f; T.wr.multiplyScalar(Math.max(0, 1 - 3 * dt)); }
+    const d = T.p.clone().sub(A), L = d.length(); if (L > Lmax) { d.divideScalar(L); T.p.copy(A).addScaledVector(d, Lmax); const vn = T.v.dot(d); if (vn > 0) T.v.addScaledVector(d, -vn * 1.4); }
+    hub.position.copy(T.p); hub.rotation.x += T.wr.x * dt; hub.rotation.y += T.wr.y * dt; hub.rotation.z += T.wr.z * dt;
+    const r = T.rope, e = TMPV.copy(T.p).sub(A), l = e.length() || .01; r.position.copy(A).addScaledVector(e, .5); r.scale.set(1, l, 1); r.quaternion.setFromUnitVectors(Y_UP, e.divideScalar(l));
   }
   // a rival's front wing: knocked off in a hard hit (it flies off as debris), a new one fitted at its pit stop
   function aiWing(V, G, a, m) {
@@ -2262,8 +2313,8 @@
         V.debris = V.debris || []; F.main.updateWorldMatrix(true, false); V.scene.attach(F.main);
         const vx = Math.cos(a.h) * a.v, vz = Math.sin(a.h) * a.v;
         V.debris.push({ o: F.main, vx: vx * .55 + (Math.random() - .5) * 6, vy: 2 + Math.random() * 3, vz: vz * .55 + (Math.random() - .5) * 6, wx: (Math.random() - .5) * 12, wy: (Math.random() - .5) * 12, wz: (Math.random() - .5) * 12, rest: false, r: .08 });
-        F.main.visible = true;
-      } else if (a.fwOff !== k && !on) { const n = F.main.clone(); n.position.set(0, 0, 0); n.rotation.set(0, 0, 0); n.visible = !(u.lod && u.lod.far); F.grp.add(n); F.main = n; }
+        F.main.visible = true; F.end.visible = false; // v60: the outer piece goes with it
+      } else if (a.fwOff !== k && !on) { F.end.visible = true; const n = F.main.clone(); n.position.set(0, 0, 0); n.rotation.set(0, 0, 0); n.visible = !(u.lod && u.lod.far); F.grp.add(n); F.main = n; }
     });
     if (G.aiBang && G.aiBang.t !== V.aiBangT) { V.aiBangT = G.aiBang.t; aiShards(V, G.aiBang); }
   }
@@ -2281,15 +2332,15 @@
   function lodSet(m, cam) {
     const u = m.userData, L = u.lod, d2 = m.position.distanceToSquared(cam.position), far = L.far ? d2 > 38 * 38 : d2 > 46 * 46;
     if (far === L.far) return; L.far = far; L.lo.visible = far; L.hi.visible = !far;
-    u.fw.forEach(F => { if (F.main.parent === F.grp) F.main.visible = !far; }); if (u.rw) u.rw.visible = !far;
+    u.fw.forEach(F => { if (F.main.parent === F.grp) { F.main.visible = !far; if (F.end.parent === F.grp) F.end.visible = !far; } }); if (u.rw) u.rw.visible = !far;
     u.wheels.forEach(w => w.spin.children.forEach(x => { if (x.castShadow !== undefined && x.geometry && x.geometry.type !== "CircleGeometry") x.castShadow = !far; }));
   }
   const Y_UP = new THREE.Vector3(0, 1, 0), TMPV = new THREE.Vector3();
   function poseReal(m, x, y, h, v, steer, slm, spin, tyreC, clock, wet) {
     m.position.set(x, 0, y); m.rotation.y = -h;
     const u = m.userData; u.flap.rotation.z = u.jr26 ? (slm ? .3 : 0) : u.c26 ? (slm ? -.45 : 0) : slm ? -.05 : -.55; // v59: F2/F3 wing's flap flattens to open // the 2026 model's flap is drawn closed
-    u.wheels.forEach(w => { w.spin.rotation.z = -(spin || 0); if (w.f) w.hub.rotation.y = -steer; }); // steer: the front wheels' angle (rad)
-    u.wheels.forEach(w => { if (!w.rod) return; const a = -steer, H = w.hub.position, lx = .2, lz = -w.out * (w.w + .1), ox = H.x + lx * Math.cos(a) + lz * Math.sin(a), oz = H.z - lx * Math.sin(a) + lz * Math.cos(a); // v53: track rod
+    u.wheels.forEach(w => { if (w.off) return; w.spin.rotation.z = -(spin || 0); if (w.f) w.hub.rotation.y = -steer; }); // steer: the front wheels' angle (rad)
+    u.wheels.forEach(w => { if (!w.rod || w.off) return; const a = -steer, H = w.hub.position, lx = .2, lz = -w.out * (w.w + .1), ox = H.x + lx * Math.cos(a) + lz * Math.sin(a), oz = H.z - lx * Math.sin(a) + lz * Math.cos(a); // v53: track rod
       const ix = H.x + .2, iz = w.out * .24 + (oz - (H.z + lz)), iy = .37, oy = H.y - .03, dx = ox - ix, dy = oy - iy, dz = oz - iz, L = Math.hypot(dx, dy, dz) || 1, r = w.rod;
       r.position.set((ox + ix) / 2, (oy + iy) / 2, (oz + iz) / 2); r.scale.set(1, L, 1); r.quaternion.setFromUnitVectors(Y_UP, TMPV.set(dx / L, dy / L, dz / L)); });
     const tc = u.forceTy || tyreC; if (tc && u.ty !== tc) { u.ty = tc; u.stripeM.color.set(TY[tc].c); }
@@ -2323,6 +2374,11 @@
       sp[i * 3] = c.x - hx * 1.2 - Math.sin(c.h) * lat; sp[i * 3 + 1] = .05 + cy; sp[i * 3 + 2] = c.y - hz * 1.2 + Math.cos(c.h) * lat;
       const s = c.v * (.35 + Math.random() * .3); sv[i * 3] = hx * s + (Math.random() - .5) * 4; sv[i * 3 + 1] = Math.random() * 2.5; sv[i * 3 + 2] = hz * s + (Math.random() - .5) * 4; sl[i] = .25 + Math.random() * .25;
     }
+    { const W = G.dmg.wheelOff, hang = Math.max(G.dmg.lost.fwL ? 0 : G.dmg.fwL, G.dmg.lost.fwR ? 0 : G.dmg.fwR); // v60: scraping
+      const scr = (W >= 0 && c.v > 3) ? [W < 2 ? 1.7 : -1.7, W % 2 === 0 ? .75 : -.75, 6] : (hang > .3 && c.v > 12) ? [2.6, G.dmg.fwL >= G.dmg.fwR ? .8 : -.8, 3] : null;
+      if (scr && G.cam !== "cockpit") for (let n = 0; n < scr[2]; n++) { const i = (V.spI = ((V.spI || 0) + 1) % sl.length), hx = Math.cos(c.h), hz = Math.sin(c.h);
+        sp[i * 3] = c.x + hx * scr[0] - Math.sin(c.h) * scr[1]; sp[i * 3 + 1] = .04 + cy; sp[i * 3 + 2] = c.y + hz * scr[0] + Math.cos(c.h) * scr[1];
+        const s = c.v * (.2 + Math.random() * .3); sv[i * 3] = -hx * s * .3 + (Math.random() - .5) * 5; sv[i * 3 + 1] = Math.random() * 3; sv[i * 3 + 2] = -hz * s * .3 + (Math.random() - .5) * 5; sl[i] = .2 + Math.random() * .3; } }
     for (let i = 0; i < sl.length; i++) { if (sl[i] <= 0) { sp[i * 3 + 1] = -50; continue; } sl[i] -= dt; sv[i * 3 + 1] -= 9.8 * dt; sp[i * 3] += sv[i * 3] * dt; sp[i * 3 + 1] = Math.max(.02 + cy, sp[i * 3 + 1] + sv[i * 3 + 1] * dt); sp[i * 3 + 2] += sv[i * 3 + 2] * dt; }
     V.sparks.geometry.attributes.position.needsUpdate = true;
     // tyre smoke when you lock up or light up the rears; spray in the wet
@@ -2583,7 +2639,7 @@
   }
   function resume() { if (!G) return; G.paused = false; centerCard(""); const el = document.getElementById("ptCenter"); if (el) el.classList.remove("pause"); }
   // too much damage to go on: the F1 games' "terminal damage" choice
-  const terminal = D => Math.max(...D.susp) >= .95 || D.floor >= .95 || (D.fw >= .9 && D.rw >= .9) || (D.punct >= 0 && Math.max(...D.susp) >= .7);
+  const terminal = D => D.wheelOff >= 0 || Math.max(...D.susp) >= .95 || D.floor >= .95 || (D.fw >= .9 && D.rw >= .9) || (D.punct >= 0 && Math.max(...D.susp) >= .7);
   function retire(why) {
     if (!G || G.mode !== "race") return; resume(); G.retired = why || "Retired"; G.retLap = Math.floor(G.car.dist / G.tr.len) + 1; endRace();
   }
@@ -3039,7 +3095,7 @@
       if (G.mode === "race") {
         if (!G.held && G.phase !== "form") G.raceT += h;
         G.ai.forEach(a => aiStep(G, a, h)); contacts(G);
-        if (!G.terminal && G.phase === "run" && (terminal(G.dmg) || G.bigCrash)) { G.terminal = true; pauseMenu("Terminal damage", "The car's too badly damaged to race on. Retire, restart the race, or limp on."); return; }
+        if (!G.terminal && G.phase === "run" && (terminal(G.dmg) || G.bigCrash) && !(G.dmg.wheelOff >= 0 && G.clock - (G.wheelOffT || 0) < 2.6 && G.car.v > 3)) { G.terminal = true; pauseMenu("Terminal damage", "The car's too badly damaged to race on. Retire, restart the race, or limp on."); return; } // v60: watch the wheel go first
         // the pit-entry line (the game drives the pit lane for you)
         const ent = G.tr.len - PIT.inLen;
         if (G.pendDec && G.pendDec.length && G.clock >= G.pendDec[0].at) G.pendDec.shift().decide();
@@ -3057,7 +3113,7 @@
         if (lapNow > lapBefore && G.phase === "run") crossLine(G, lapNow);
       } else {
         if (G.pitManualOn && !G.car.pit) manualPit(G, h);
-        if (!G.terminal && G.phase === "run" && (terminal(G.dmg) || G.bigCrash)) { G.terminal = true; pauseMenu("Terminal damage", "That's the end of this run. Go back to the pits for a new car, restart, or limp on."); return; }
+        if (!G.terminal && G.phase === "run" && (terminal(G.dmg) || G.bigCrash) && !(G.dmg.wheelOff >= 0 && G.clock - (G.wheelOffT || 0) < 2.6 && G.car.v > 3)) { G.terminal = true; pauseMenu("Terminal damage", "That's the end of this run. Go back to the pits for a new car, restart, or limp on."); return; } // v60: watch the wheel go first
         if (G.qs) { qsTick(G, h, before); if (!G || G.phase === "done") return; }
         quali(G, h, before);
       }
@@ -3634,6 +3690,7 @@
     const onTr = G.cfg.wrecks !== false && G.phase === "run" && Math.random() < .3, sd = (a.lane + (a.rlk || 0) * rlAt(G.tr, a.dist)) >= 0 ? 1 : -1;
     a.rlk = 0; a.lane = onTr ? sd * Math.random() * (HW - 2) : sd * (HW + 3.2);
     a.wreck = { on: onTr, sd, ph: "wait", tM: G.clock + (onTr ? 5 + Math.random() * 3 : 2.5 + Math.random() * 2), dh: onTr ? (Math.random() < .5 ? 1 : -1) * (.6 + Math.random() * 1.1) : (Math.random() - .5) * 1.4, lift: 0 };
+    if (Math.random() < .45) a.wheelOff = Math.floor(Math.random() * 4); // v60: often a wheel's been torn off, hanging on its tether
     placeWreck(G, a);
     const turn = turnAt(G, ((a.dist % G.tr.len) + G.tr.len) % G.tr.len);
     fia(G, "INCIDENT", [`${carTag(G, a)}${other ? ", " + carTag(G, other) : ""}`, `Turn ${turn} · Collision`], { cls: "inv", secs: 6 });
@@ -4190,5 +4247,5 @@
   GP.Track_sayTest = name => { if (NV && NB()) { const v = NV.find(x => x.name === name) || NV[0]; NB().postMessage({ type: "say", text: spoken("Radio check. Gap to Verstappen is 1.4s, push now. Box, box, box.", "eng"), voice: v.id, rate: 1.04, pitch: 1, vol: 1, radio: 1, tag: "test" }); return; } try { speechSynthesis.cancel(); const v = voices().find(x => x.name === name) || voices()[0]; const u = new SpeechSynthesisUtterance(spoken("Radio check. Gap to the car ahead is 1.4s, push now. Box, box, box.", "eng")); if (v) { u.voice = v; u.lang = v.lang; } speechSynthesis.speak(u); } catch (e) {} };
   // a screenshot of the race as it is now (for bug reports); "" when there is no race on screen
   const grab = () => new Promise(res => { if (!G || !G.V) return res(""); G.grabCb = res; setTimeout(() => { if (G && G.grabCb === res) { G.grabCb = null; res(""); } }, 900); });
-  GP.Track = { adaptN, grab, get, at, drawMap, drive, bestLap, carModel, zonesOf, cfgDefaults: CFG_DEF, _test: { roadH: s => G ? hAt(G.tr, s) : 0, yellowPass, wreckStep, lineTick, aiPitWhy, aiSkill, aiMistakeP, persOf, PERS, rc: { aiCrashOut, redFlag, addYellow, yellowAt }, pitK: () => ({ PIT, PIT_L, PIT_EXIT_LAT, BOX_LAT, GAR_FRONT, HW, pitS, pitLat, BOX0, BOX_GAP }), pitSet, pitFit, atSmooth, step, newCar, nearest, latMax, fia, incident, telView, state: () => G, tick: (dt) => { if (G) { tick(G, dt); if (G) rpRecord(G); } } } };
+  GP.Track = { adaptN, grab, get, at, drawMap, drive, bestLap, carModel, zonesOf, cfgDefaults: CFG_DEF, _test: { loseWheel: (fwd, lat, vn) => G && loseWheel(G, fwd, lat, vn), dmgEffects: () => G && dmgEffects(G), roadH: s => G ? hAt(G.tr, s) : 0, yellowPass, wreckStep, lineTick, aiPitWhy, aiSkill, aiMistakeP, persOf, PERS, rc: { aiCrashOut, redFlag, addYellow, yellowAt }, pitK: () => ({ PIT, PIT_L, PIT_EXIT_LAT, BOX_LAT, GAR_FRONT, HW, pitS, pitLat, BOX0, BOX_GAP }), pitSet, pitFit, atSmooth, step, newCar, nearest, latMax, fia, incident, telView, state: () => G, tick: (dt) => { if (G) { tick(G, dt); if (G) rpRecord(G); } } } };
 })();

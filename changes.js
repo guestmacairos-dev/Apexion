@@ -2,8 +2,14 @@
 // the version you last played (kept in your settings, so it works in the Mac app and on the website).
 // To add a version: put it at the top of the list and bump GP.VERSION (and VERSION in bugs.js).
 (() => {
-  GP.VERSION = "59";
+  GP.VERSION = "60";
   const CHANGES = [
+    { v: "60", items: [
+      "Damage you can see, like F1 25: a damaged front wing bends and its outer end hangs down (scraping sparks at speed), then snaps off. A bigger hit takes the rest of that side too.",
+      "Hit the wall hard on a corner and the wheel can be torn off. It stays tied on by its tether and flails beside the car, the car drops onto that corner and scrapes along, and the terminal damage menu comes up once you've seen it.",
+      "Full damage: from about 105 km/h into the wall on a corner. Reduced damage (the default): only in the really big crashes. Straight-on hits take the front wing, not a wheel.",
+      "Crashed rival cars often have a wheel hanging off on its tether too.",
+    ] },
     { v: "59", items: [
       "F2 and F3 cars now match photos of the real F2 car better: a tall rear wing whose flaps curve down into big rounded endplates, on a single central pylon, with the DRS flap on top.",
       "F2 and F3 wheels are silver 10-spoke rims like the real cars, instead of the F1 wheel covers.",
@@ -234,7 +240,7 @@
   GP.CHANGES = CHANGES;
   const num = v => +String(v || 0).replace(/[^\d.]/g, "") || 0;
   function card(since) {
-    const list = CHANGES.filter(c => since == null || num(c.v) > num(since)).slice(0, 6); // v57: up to 6 updates, so someone who skipped a few sees everything they missed (the card scrolls)
+    const list = CHANGES.filter(c => since == null || num(c.v) > num(since)).slice(0, 10); // v57: up to 6 updates, so someone who skipped a few sees everything they missed (the card scrolls)
     if (!list.length) return null;
     return `<div class="wn"><div class="wn-h"><span class="wn-tag">NEW</span><h2>Formula Corsaro v${GP.VERSION}</h2></div>
       ${list.map((c, i) => `<div class="wn-v">${list.length > 1 ? `<b>v${c.v}${i === 0 ? " · this update" : ""}</b>` : ""}<ul>${c.items.map(x => `<li>${GP.U.esc(x)}</li>`).join("")}</ul></div>`).join("")}

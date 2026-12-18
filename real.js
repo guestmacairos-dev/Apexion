@@ -576,6 +576,15 @@
     g.userData = { body, fw, rw, flap, wheels, stripeM, rainM, paintM };
     return g;
   };
+  const FW_BREAK = .5;
+  function splitFw(geo, sd) {
+    const P = geo.attributes.position.array, I = geo.index.array, a = [], b = [];
+    for (let t = 0; t < I.length; t += 3) { const z = (P[I[t] * 3 + 2] + P[I[t + 1] * 3 + 2] + P[I[t + 2] * 3 + 2]) / 3; (Math.abs(z) > FW_BREAK ? b : a).push(I[t], I[t + 1], I[t + 2]); }
+    if (!a.length || !b.length) return null;
+    const mk = L => { const g = new THREE.BufferGeometry(); for (const k in geo.attributes) g.setAttribute(k, geo.attributes[k]); g.setIndex(new THREE.BufferAttribute(new (I.constructor)(L), 1));
+      const bb = new THREE.Box3(), v = new THREE.Vector3(); L.forEach(i => bb.expandByPoint(v.fromBufferAttribute(geo.attributes.position, i))); g.boundingBox = bb; g.boundingSphere = bb.getBoundingSphere(new THREE.Sphere()); return g; };
+    return { inner: mk(a), outer: mk(b) };
+  }
   function f1Car26(col, o, C) {
     const T = carTemplate(), g = new THREE.Group();
     const acc = o.accent || (lum(col) > .55 ? "#16181d" : "#f2f4f8");
@@ -589,7 +598,12 @@
     // the driver's helmet in the cockpit
     const hm = new THREE.Mesh(T.geo.helmet, helM), vm = new THREE.Mesh(T.geo.visor, T.mats.visor); [hm, vm].forEach(m => { m.position.set(HELM26[0] - .63, HELM26[1] - .78, 0); body.add(m); });
     // front-wing halves and the DRS flap are their own parts (they can break / open)
-    const fw = [["L", C.fwL], ["R", C.fwR]].map(([k, geo]) => { const grp = new THREE.Group(); body.add(grp); const main = new THREE.Group(); grp.add(main); mesh(geo, paintM, main); const end = new THREE.Group(); grp.add(end); return { grp, main, end, side: k === "L" ? 1 : -1 }; });
+    // v60: each half is two pieces, so damage shows like the F1 games: the outer end (endplate side) bends down, hangs, then snaps off;
+    // a bigger hit takes the inner part too. The outer piece pivots at the break line, so it droops from there.
+    const fwS = C.fwSplit || (C.fwSplit = { L: splitFw(C.fwL, 1), R: splitFw(C.fwR, -1) });
+    const fw = [["L", C.fwL], ["R", C.fwR]].map(([k, geo]) => { const sd = k === "L" ? 1 : -1, S = fwS[k], grp = new THREE.Group(); body.add(grp); const main = new THREE.Group(); grp.add(main); mesh(S ? S.inner : geo, paintM, main);
+      const end = new THREE.Group(); grp.add(end); if (S) { end.position.set(2.5, .2, sd * FW_BREAK); const om = mesh(S.outer, paintM, end); om.position.set(-2.5, -.2, -sd * FW_BREAK); }
+      return { grp, main, end, side: sd }; });
     const rw = new THREE.Group(); body.add(rw);
     const fb = C.flap.boundingBox, flap = new THREE.Group(); flap.position.set(fb.max.x, (fb.min.y + fb.max.y) / 2, 0); rw.add(flap);
     const fm = new THREE.Mesh(C.flap, paintM); fm.castShadow = true; fm.position.set(-flap.position.x, -flap.position.y, 0); flap.add(fm);
